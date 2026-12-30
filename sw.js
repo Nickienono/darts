@@ -1,5 +1,5 @@
 // Network-first: altijd de nieuwste versie als je online bent, anders uit de cache.
-const CACHE = 'darts-v6';
+const CACHE = 'darts-v7';
 const FILES = ['./', 'index.html', 'kijk.html', 'style.css', 'core.js', 'relay.js', 'app.js', 'viewer.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {

@@ -12,7 +12,8 @@ Allebei werken overal waar je internet hebt. Je hoeft niets te installeren.
 1. Open https://nickienono.github.io/darts/ in Chrome.
 2. Tik op **⋮ → Toevoegen aan startscherm**.
 3. Zet je telefoon in de standaard, zet **CAM** aan in een spel en geef toestemming voor de camera.
-4. Tik 4 punten op de buitenrand van de dubbel (20, 6, 3, 11). Grofweg is genoeg, de app lijnt daarna zelf precies uit.
+4. De app **zoekt het dartbord zelf** aan de rood/groene ringen. Staat de 20 verkeerd? Tik op "De 20 zit ergens anders" en tik op de 20.
+   Niet gevonden? Tik 4 punten op de buitenrand van de dubbel (20, 6, 3, 11). Grofweg is genoeg.
 5. Lukt het, dan wordt het raster **groen**, hoor je een **fluitje** en start het spel vanzelf.
 
 ### Wanneer is de kalibratie goed?

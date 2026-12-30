@@ -455,6 +455,168 @@ function climb(pts, fr, size) {
   }
   return best;
 }
+/* ---------- Bord automatisch vinden (geen tikken nodig) ----------
+   1. kleurmasker: rode en groene pixels (dubbel, triple, bull)
+   2. midden schatten; per straal de buitenste kleurpixel = buitenrand dubbel
+   3. ellips passen met RANSAC (negeert rode/groene dingen op de achtergrond)
+   4. 4 startpunten op de ellips; draaiing kiezen met het vakken-patroon,
+      de 20 = de kandidaat die het meest bovenaan zit (borden hangen altijd 20-boven)
+   5. fijn uitlijnen met refineCal                                              */
+function ringMask(fr, st) {
+  const w = Math.floor(fr.W / st), h = Math.floor(fr.H / st), m = new Uint8Array(w * h), d = fr.d;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const j = ((y * st) * fr.W + x * st) * 4, R = d[j], G = d[j + 1], B = d[j + 2];
+    const mx = Math.max(R, G, B), mn = Math.min(R, G, B), c = mx - mn;
+    if (mx < 30 || c < 26 || c / mx < .28) continue;
+    let hu = mx === R ? ((G - B) / c) % 6 : mx === G ? (B - R) / c + 2 : (R - G) / c + 4;
+    hu *= 60; if (hu < 0) hu += 360;
+    if (hu < 22 || hu > 335) m[y * w + x] = 1; else if (hu > 75 && hu < 175) m[y * w + x] = 2;
+  }
+  // losse pixels weg
+  const o = new Uint8Array(w * h);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x; if (!m[i]) continue;
+    let n = 0; for (const q of [i - 1, i + 1, i - w, i + w, i - w - 1, i - w + 1, i + w - 1, i + w + 1]) if (m[q]) n++;
+    if (n >= 3) o[i] = m[i];
+  }
+  return { m: o, w, h };
+}
+
+// Alleen een dartbord heeft rood en groen vlak naast elkaar (om en om in de ringen).
+// Vakjes met allebei = "bordvakjes"; daarmee vinden we midden en grootte, los van rommel op de achtergrond.
+function boardCells(m, w, h) {
+  const cs = 6, cw = Math.ceil(w / cs), ch = Math.ceil(h / cs), red = new Uint16Array(cw * ch), grn = new Uint16Array(cw * ch);
+  for (let i = 0; i < m.length; i++) if (m[i]) { const c = ((i / w / cs) | 0) * cw + (((i % w) / cs) | 0); m[i] === 1 ? red[c]++ : grn[c]++; }
+  const cells = [];
+  for (let c = 0; c < cw * ch; c++) if (red[c] >= 2 && grn[c] >= 2) cells.push([(c % cw + .5) * cs, ((c / cw) | 0) * cs + cs / 2]);
+  return cells;
+}
+
+// kegelsnede A x² + B xy + C y² + D x + E y = 1 door punten (kleinste kwadraten)
+function fitConic(P) {
+  const M = [...Array(5)].map(() => [0, 0, 0, 0, 0]), b = [0, 0, 0, 0, 0];
+  for (const [x, y] of P) {
+    const r = [x * x, x * y, y * y, x, y];
+    for (let i = 0; i < 5; i++) { b[i] += r[i]; for (let k = 0; k < 5; k++) M[i][k] += r[i] * r[k]; }
+  }
+  try { const s = gauss(M, b); return s.every(isFinite) ? s : null; } catch (e) { return null; }
+}
+function conicToEllipse([A, B, C, D, E]) {
+  if (B * B - 4 * A * C >= 0) return null;
+  const det = 4 * A * C - B * B, x0 = (B * E - 2 * C * D) / det, y0 = (B * D - 2 * A * E) / det;
+  const F = A * x0 * x0 + B * x0 * y0 + C * y0 * y0 + D * x0 + E * y0 - 1;
+  const tr = A + C, df = Math.sqrt((A - C) ** 2 + B * B), l1 = (tr + df) / 2, l2 = (tr - df) / 2;
+  if (l1 <= 0 || l2 <= 0 || F >= 0) return null;
+  const th = .5 * Math.atan2(B, A - C);           // as bij l1
+  const a1 = Math.sqrt(-F / l1), a2 = Math.sqrt(-F / l2);
+  return { x0, y0, e1: [Math.cos(th), Math.sin(th)], e2: [-Math.sin(th), Math.cos(th)], a1, a2 };
+}
+const conicErr = (c, x, y) => {
+  const v = c[0] * x * x + c[1] * x * y + c[2] * y * y + c[3] * x + c[4] * y - 1;
+  const gx = 2 * c[0] * x + c[1] * y + c[3], gy = c[1] * x + 2 * c[2] * y + c[4];
+  return Math.abs(v) / (Math.hypot(gx, gy) + 1e-9);
+};
+
+function findBoardEllipse(fr) {
+  const st = 2, { m, w, h } = ringMask(fr, st);
+  const pts = boardCells(m, w, h);
+  if (pts.length < 8) return null;
+  // midden: mediaan van de bordvakjes, daarna uitschieters weg
+  const med = a => { const s = [...a].sort((p, q) => p - q); return s[s.length >> 1]; };
+  let cx = med(pts.map(p => p[0])), cy = med(pts.map(p => p[1])), core = pts;
+  for (let it = 0; it < 4; it++) {
+    const ds = pts.map(p => Math.hypot(p[0] - cx, p[1] - cy)), md = med(ds);
+    core = pts.filter((p, k) => ds[k] < md * 1.8 + 6);
+    cx = core.reduce((s, p) => s + p[0], 0) / core.length; cy = core.reduce((s, p) => s + p[1], 0) / core.length;
+  }
+  const cd = core.map(p => Math.hypot(p[0] - cx, p[1] - cy)).sort((a, b) => a - b);
+  const rMax = cd[Math.floor(cd.length * .95)] * 1.2 + 6;
+  // stralen: buitenste kleurpixel (= buitenrand dubbel)
+  const edge = [];
+  for (let k = 0; k < 180; k++) {
+    const a = k / 180 * 2 * Math.PI, dx = Math.cos(a), dy = Math.sin(a);
+    let last = -1;
+    for (let r = 2; r < rMax; r += .7) {
+      const x = Math.round(cx + dx * r), y = Math.round(cy + dy * r);
+      if (x < 0 || y < 0 || x >= w || y >= h) break;
+      if (m[y * w + x]) last = r;
+    }
+    if (last > 5) edge.push([(cx + dx * last) / 50 - cx / 50, (cy + dy * last) / 50 - cy / 50]);   // geschaald, t.o.v. midden
+  }
+  if (edge.length < 40) return null;
+  // RANSAC
+  let best = null, bestIn = [];
+  const tol = 1.6 / 50;
+  for (let it = 0; it < 250; it++) {
+    const s = []; while (s.length < 5) { const p = edge[(Math.random() * edge.length) | 0]; if (!s.includes(p)) s.push(p); }
+    const c = fitConic(s), e = c && conicToEllipse(c);
+    if (!e || Math.min(e.a1, e.a2) / Math.max(e.a1, e.a2) < .4 || Math.max(e.a1, e.a2) * 50 > rMax * 1.4 || Math.hypot(e.x0, e.y0) * 50 > rMax * .5) continue;
+    const inl = edge.filter(p => conicErr(c, p[0], p[1]) < tol);
+    if (inl.length > bestIn.length) { bestIn = inl; best = c; }
+  }
+  if (!best || bestIn.length < edge.length * .45) return null;
+  const c = fitConic(bestIn), el = c && conicToEllipse(c);
+  if (!el) return null;
+  const k = 50 * st / fr.s;                            // terug naar videopixels (zoals de kalibratiepunten)
+  return { x0: (el.x0 + cx / 50) * k, y0: (el.y0 + cy / 50) * k, e1: el.e1, e2: el.e2, a1: el.a1 * k, a2: el.a2 * k, fit: bestIn.length / edge.length };
+}
+
+function autoDetect(fr, size) {
+  const el = findBoardEllipse(fr);
+  if (!el) return { pts: null, q: 0, why: 'geen bord gevonden' };
+  const P = t => [el.x0 + el.a1 * Math.cos(t) * el.e1[0] + el.a2 * Math.sin(t) * el.e2[0],
+                  el.y0 + el.a1 * Math.cos(t) * el.e1[1] + el.a2 * Math.sin(t) * el.e2[1]];
+  // richting zo kiezen dat 20 → 6 → 3 → 11 met de klok mee gaat op het scherm
+  const p0 = P(0), p1 = P(Math.PI / 2), p2 = P(Math.PI);
+  const dir = ((p1[0] - p0[0]) * (p2[1] - p1[1]) - (p1[1] - p0[1]) * (p2[0] - p1[0])) > 0 ? 1 : -1;
+  const cand = psi => [0, 1, 2, 3].map(k => P(psi + dir * k * Math.PI / 2));
+  // draaiing: patroon herhaalt elke 36°, dus 0–36° fijn zoeken
+  const tries = [];
+  for (let deg = 0; deg < 36; deg += 1.5) tries.push({ psi: deg * Math.PI / 180, s: calScore(cand(deg * Math.PI / 180), fr) });
+  tries.sort((a, b) => b.s - a.s);
+  // van de 10 mogelijke draaiingen: de 20 het meest bovenaan
+  const upright = psi => {
+    let pick = null, up = Infinity;
+    for (let k = 0; k < 10; k++) {
+      const c = cand(psi + k * Math.PI / 5), a = Math.atan2(c[0][0] - el.x0, -(c[0][1] - el.y0));
+      if (Math.abs(a) < up) { up = Math.abs(a); pick = c; }
+    }
+    return pick;
+  };
+  // beste 3 (verschillende) draaiingen fijn uitlijnen, beste houden
+  let best = { q: -1 };
+  const used = [];
+  for (const t of tries) {
+    if (used.some(u => Math.abs(u - t.psi) < .1)) continue;
+    used.push(t.psi);
+    const r = refineCal(upright(t.psi), fr, size);
+    if (r.q > best.q) best = r;
+    if (best.q >= .8 || used.length >= 3) break;
+  }
+  // na het uitlijnen nog eens checken welke kant de 20 is
+  if (best.pts) {
+    const c = best.pts, mid = applyH(solveH(BOARD_CAL, c), 0, 0);
+    const rots = [...Array(10)].map((_, k) => rotateBy(c, k));
+    best.pts = rots.reduce((a, b) => Math.abs(Math.atan2(b[0][0] - mid[0], -(b[0][1] - mid[1]))) < Math.abs(Math.atan2(a[0][0] - mid[0], -(a[0][1] - mid[1]))) ? b : a);
+  }
+  return { ...best, el, why: best.q >= Q_OK ? '' : 'bord gevonden, uitlijnen lukt niet goed' };
+}
+
+// kalibratie k × 36° draaien (patroon blijft kloppen, alleen de nummers schuiven)
+function rotateBy(pts, k) {
+  const Hb = solveH(BOARD_CAL, pts), a = k * Math.PI / 5;
+  return BOARD_CAL.map(([x, y]) => applyH(Hb, x * Math.cos(a) + y * Math.sin(a), -x * Math.sin(a) + y * Math.cos(a)));
+}
+// De 20 zit ergens anders? Draai naar het getikte punt.
+function rotateCalTo(pts, tap) {
+  let best = pts, bd = Infinity;
+  for (let k = 0; k < 10; k++) {
+    const img = rotateBy(pts, k), d = Math.hypot(img[0][0] - tap[0], img[0][1] - tap[1]);
+    if (d < bd) { bd = d; best = img; }
+  }
+  return best;
+}
+
 // Niet goed? Nog een paar keer proberen vanaf iets andere startpunten.
 function refineCal(pts, fr, size) {
   let best = climb(pts, fr, size), bq = calScore(best, fr);
@@ -500,6 +662,7 @@ const Cam = {
     this.ov.addEventListener('pointerdown', e => {
       if (!['camBig', 'camWiz'].includes(this.wrap.parentElement.id) || !this.stream) return;
       const p = toVid(e);
+      if (Wiz.isOpen && Wiz.state === 'tap20') { Snd.play('dart'); Wiz.tap20(p); return; }
       if (this.calMode) {
         this.calPts.push(p);
         Snd.play('dart');
@@ -622,6 +785,8 @@ const Cam = {
       base = [rot(1), rot(3)].sort((a, b) => a[0][1] - b[0][1])[0];   // de 20 zit bovenaan
     return refineCal(base, fr, Math.max(this.vw, this.vh));
   },
+
+  findBoard() { return autoDetect(this.frame(), Math.max(this.vw, this.vh)); },
 
   setCal(pts, q) {
     this.cal = { pts, q, t: Date.now() }; this.q = q; this.lowQ = 0;
@@ -812,18 +977,34 @@ const Wiz = {
       const r = Cam.autoCal(Cam.cal.pts);
       if (r.q >= Q_OK) { Cam.setCal(r.pts, r.q); return this.success(r.q); }
     }
-    this.taps();
+    // automatisch het bord zoeken (een paar frames proberen)
+    this.set('busy', 'Dartbord zoeken…');
+    for (let i = 0; i < 3 && this.isOpen; i++) {
+      await new Promise(r => setTimeout(r, i ? 250 : 50));
+      const r = Cam.findBoard();
+      if (r.q >= Q_OK) { Cam.setCal(r.pts, r.q); return this.success(r.q, true); }
+    }
+    if (this.isOpen) this.taps(true);
   },
 
-  taps() { Cam.calMode = true; Cam.calPts = []; this.set('tap'); },
+  taps(notFound) { clearTimeout(this.t); Cam.calMode = true; Cam.calPts = []; this.notFound = !!notFound; this.set('tap'); },
 
   async tapsDone(pts) {
     this.set('busy', 'Bezig met precies uitlijnen…');
     await new Promise(r => setTimeout(r, 50));            // scherm eerst bijwerken
-    const r = Cam.autoCal(pts);
+    let r = Cam.autoCal(pts);
+    if (r.q < Q_OK) { const a = Cam.findBoard(); if (a.q > r.q) r = a; }   // tikken mislukt? toch automatisch proberen
     Cam.setCal(r.pts, r.q);
     if (r.q >= Q_OK) this.success(r.q);
     else { Snd.play('warn'); this.set('bad'); }
+  },
+
+  // na automatisch vinden: "de 20 zit ergens anders" -> 1 tik op de 20
+  fix20() { clearTimeout(this.t); this.set('tap20'); },
+  tap20(p) {
+    const pts = rotateCalTo(Cam.cal.pts, p);
+    Cam.setCal(pts, calScore(pts, Cam.frame()));
+    this.success(Cam.q);
   },
 
   dragDone() {
@@ -834,12 +1015,13 @@ const Wiz = {
     else if (this.isOpen) this.set('bad');
   },
 
-  success(q) {
+  success(q, auto) {
     Snd.play('whistle');
     if (navigator.vibrate) navigator.vibrate([40, 60, 40]);
-    this.set('ok', `Kalibratie gelukt ✓ (${Math.round(q * 100)}%)`);
+    this.auto = !!auto;
+    this.set('ok', `${auto ? 'Dartbord herkend' : 'Kalibratie gelukt'} ✓ (${Math.round(q * 100)}%)`);
     clearTimeout(this.t);
-    this.t = setTimeout(() => this.close(true), 1300);
+    this.t = setTimeout(() => this.close(true), auto ? 2600 : 1300);   // even tijd om te zien of de 20 bovenaan klopt
   },
 
   close(run) {
@@ -857,15 +1039,18 @@ const Wiz = {
     if (!this.isOpen) { Cam.calText(); return; }
     const s = this.state, n = Cam.calPts.length;
     $('#wizStep').innerHTML = s === 'tap'
-      ? `<b>${n + 1}/4</b> Tik op de <b>buitenrand van de dubbel</b> bij ${CAL_NAMES[n]}.<br><span class="empty">Niet precies? Geeft niks, de app lijnt daarna zelf uit.</span>`
+      ? `${this.notFound && !n ? '<span class="empty">Niet automatisch gevonden — tik het zelf aan.</span><br>' : ''}<b>${n + 1}/4</b> Tik op de <b>buitenrand van de dubbel</b> bij ${CAL_NAMES[n]}.<br><span class="empty">Niet precies? Geeft niks, de app lijnt daarna zelf uit.</span>`
+      : s === 'tap20' ? 'Tik op de <b>20</b> in het beeld.'
+      : s === 'ok' && this.auto ? `${this.text}<br><span class="empty">Staat de 20 niet bij de 20? Tik op de knop hieronder.</span>`
       : s === 'bad'
         ? `Raster ligt nog niet goed. Sleep de bolletjes tot de lijnen op de draden liggen, of tik opnieuw.<br><span class="empty">Tip: meer licht en het hele bord in beeld.</span>`
         : this.text;
     $('#wizStep').className = 'caltext' + (s === 'ok' ? ' okbig' : '');
-    $('#wizRedo').hidden = !['bad', 'tap'].includes(s);
-    $('#wizRedo').textContent = s === 'tap' ? 'Opnieuw beginnen' : 'Opnieuw tikken';
+    $('#wizRedo').hidden = !['bad', 'tap'].includes(s) && !(s === 'ok' && this.auto);
+    $('#wizRedo').textContent = s === 'tap' ? 'Opnieuw beginnen' : s === 'ok' ? 'Zelf tikken' : 'Opnieuw tikken';
     $('#wizAnyway').hidden = s !== 'bad';
     $('#wizSkip').hidden = s === 'ok';
+    $('#wiz20').hidden = !(s === 'ok' && this.auto);
     $('#wizSkip').textContent = this.cb ? 'Zonder camera spelen' : 'Sluiten';
     renderCalQ();
   },
@@ -913,6 +1098,7 @@ function wire() {
   $('#btnCal').onclick = () => Wiz.open(null, true);
   $('#btnCalMini').onclick = () => Wiz.open(null, true);
   $('#wizRedo').onclick = () => Wiz.taps();
+  $('#wiz20').onclick = () => Wiz.fix20();
   $('#wizAnyway').onclick = () => Wiz.close(true);
   $('#wizSkip').onclick = () => {
     if (Wiz.cb) { Cam.enabled = false; store.set('dt_camon', false); $('#camOn').checked = false; }
