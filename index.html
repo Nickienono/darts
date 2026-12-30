@@ -89,15 +89,23 @@
       <li>Tik op <b>Kalibreren</b> en tik de 4 punten aan op de <b>buitenrand van de dubbel-ring</b>: midden van de 20, de 6, de 3 en de 11.</li>
       <li>Klopt het rode raster niet precies? Sleep de 4 rode bolletjes tot de lijnen op de draden liggen.</li>
       <li>Gooi een pijl: na ± een halve seconde stilstand ziet de app hem. Na 3 pijlen (of bust) trek je ze eruit en gaat hij vanzelf verder.</li>
-      <li>Fout gelezen? Tik ↶ en voer hem handmatig in.</li>
+      <li>Fout gelezen? Tik op de pijl in het spel (of op je computer) en kies de juiste waarde.</li>
     </ol>
   </details>
+</section>
+
+<!-- KOPPEL -->
+<section id="koppel" class="page" hidden>
+  <h1>KOPPEL</h1>
+  <p class="sub">Zie je scores en je laatste 3 pijlen live op je computer.</p>
+  <div id="kpBody"></div>
 </section>
 
 <nav id="nav">
   <button data-page="home" class="on">Spelen</button>
   <button data-page="stats">Stats</button>
   <button data-page="camera">Camera</button>
+  <button data-page="koppel">Koppel</button>
 </nav>
 
 <div id="done" class="modal" hidden>
@@ -136,6 +144,7 @@
 
 <div id="toast" hidden></div>
 
+<script src="core.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

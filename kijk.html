@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dart Trainer · Live</title>
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+<style>
+  body.viewer { padding: 0 20px 40px; max-width: 1100px; margin: 0 auto; }
+  .vhead { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+  #vstatus { font-family: var(--mono); }
+  #vstatus.off { color: var(--red); }
+  .vgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 14px; }
+  @media (max-width: 760px) { .vgrid { grid-template-columns: 1fr; } }
+  .vgame { display: flex; flex-direction: column; align-items: center; text-align: center; }
+  .scard .vboard svg.mini-board { max-width: 380px; height: auto; margin: 6px auto; }
+  .scard .vdart button { width: auto; margin: 0; }
+  .vdarts { display: grid; gap: 8px; margin-top: 12px; }
+  .vdart { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px;
+    border: 1px solid var(--line); border-radius: 12px; font-family: var(--mono); font-size: 1.2rem; }
+  .vdart .n { color: var(--dim); font-size: .85rem; }
+  .vdart.ok { border-color: #1f6b3a; } .vdart.no { border-color: #6b1f22; }
+  .vdart button { padding: 6px 12px; font-size: .9rem; }
+  .pairbox { max-width: 420px; margin: 40px auto; }
+  .pairbox input { width: 100%; font: 700 2.4rem var(--mono); letter-spacing: .2em; text-align: center; padding: 12px;
+    background: #000; color: #fff; border: 1px solid var(--line); border-radius: 14px; margin: 12px 0; }
+  .pairbox button { width: 100%; }
+  #pairMsg { color: var(--red); min-height: 1.4em; }
+  .vactions { display: flex; gap: 8px; margin-top: 10px; }
+  .vactions button { flex: 1; }
+  .vsec h2 { margin: 18px 0 6px; }
+</style>
+</head>
+<body class="viewer">
+
+<header class="vhead">
+  <h1>DART<span class="red">.</span>TRAINER <span class="sub">live</span></h1>
+  <span id="vstatus"></span>
+</header>
+
+<!-- nog niet gekoppeld -->
+<section id="pairBox" class="pairbox scard" hidden>
+  <h2>Koppel met je telefoon</h2>
+  <p class="empty">Open op je telefoon de tab <b>Koppel</b> en tik op <b>Maak koppelcode</b>. Vul de 6 cijfers hier in.</p>
+  <form id="pairForm">
+    <input id="pairCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000 000">
+    <button type="submit">Koppelen</button>
+  </form>
+  <p id="pairMsg"></p>
+</section>
+
+<!-- gekoppeld -->
+<section id="live" hidden>
+  <div class="vgrid">
+    <div class="scard vgame">
+      <h2 id="vtitle">Geen spel</h2>
+      <div id="vview"></div>
+    </div>
+    <div class="scard">
+      <h2>Laatste 3 pijlen</h2>
+      <div class="vboard" id="vboard"></div>
+      <div class="vdarts" id="vdarts"></div>
+      <div class="vactions"><button id="vUndo" class="ghost">↶ Laatste pijl terug</button></div>
+      <p class="empty">Fout gelezen? Klik op <b>Wijzig</b>. Je telefoon past het meteen aan.</p>
+    </div>
+  </div>
+  <div class="vsec">
+    <h2>Scores per spel</h2>
+    <div id="vstats"></div>
+  </div>
+  <button id="vLogout" class="ghost danger">Deze computer ontkoppelen</button>
+</section>
+
+<div id="toast" hidden></div>
+
+<script src="core.js"></script>
+<script src="viewer.js"></script>
+</body>
+</html>

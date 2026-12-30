@@ -86,6 +86,24 @@ button.danger { color: var(--red); border-color: #4a1214; width: 100%; margin-to
 .modal p.rules.small { color: var(--dim); font-size: .9rem; }
 .zlist { font-family: var(--mono); font-size: .85rem; color: var(--dim); margin-top: 8px; line-height: 1.6; }
 
+/* pijl aanpassen */
+.slots span { cursor: pointer; }
+#picker .card { gap: 8px; }
+#picker button { height: 44px; padding: 0; font-family: var(--mono); border-radius: 10px; }
+#picker .pk-extra { grid-template-columns: repeat(3, 1fr); }
+.pk-hm { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.pk-hm .hit { color: var(--green); border-color: #1f6b3a; }
+.pk-hm .miss { color: #ff6b6b; border-color: #6b1f22; }
+.mini-board text.dot { fill: #fff; font-size: 22px; font-weight: 700; }
+
+/* koppel */
+.mono { font-family: var(--mono); }
+.big-url { font-size: 1rem; padding: 10px; background: #000; border: 1px solid var(--line); border-radius: 10px; margin: 6px 0; word-break: break-all; }
+.kpcode { font-family: var(--mono); font-size: 3rem; font-weight: 700; letter-spacing: .12em; text-align: center; margin: 10px 0 0; color: var(--red); }
+.scard p { margin: 6px 0; }
+.scard button { width: 100%; margin-top: 8px; }
+.ok { color: var(--green); }
+
 /* camera */
 .camholder { position: relative; width: 100%; }
 #camwrap { position: relative; width: 100%; aspect-ratio: 16/9; background: #0b0b0b; border-radius: 14px; overflow: hidden; }
@@ -116,7 +134,7 @@ label.row input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--
 .empty { color: var(--dim); }
 
 /* nav */
-nav { position: fixed; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(3, 1fr);
+nav { position: fixed; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(4, 1fr);
   background: rgba(0,0,0,.92); border-top: 1px solid var(--line); padding: 6px 10px calc(6px + env(safe-area-inset-bottom)); gap: 6px; }
 nav button { border: none; background: transparent; color: var(--dim); font-family: var(--mono); letter-spacing: .1em; }
 nav button.on { color: var(--fg); }
