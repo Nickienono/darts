@@ -632,11 +632,14 @@ const Cam = {
   checkCal() {
     const q = this.score();
     this.q = q; renderCalQ();
-    if (q >= Q_BAD) { this.lowQ = 0; return; }
-    if (++this.lowQ < 2) return;                 // eerst twee keer laag, dan pas ingrijpen
+    if (q >= Q_OK) { this.lowQ = 0; return; }
+    if (++this.lowQ < 2) return;                 // eerst twee keer onder 'goed', dan pas bijstellen
     const r = this.autoCal(this.cal.pts);
-    if (r.q >= Q_OK) { this.setCal(r.pts, r.q); toast('Camera bijgesteld ✓'); return; }
-    if (this.lowQ === 2) { Snd.play('warn'); toast('Camera verschoven? Tik op Kalibratie om opnieuw te doen'); Sync.changed(); }
+    if (r.q >= Q_OK || r.q > q + .1) {
+      this.setCal(r.pts, r.q);
+      if (r.q >= Q_OK) { if (q < Q_BAD) toast('Camera bijgesteld ✓'); return; }
+    }
+    if (this.q < Q_BAD && this.lowQ === 2) { Snd.play('warn'); toast('Camera verschoven? Tik op Kalibratie om opnieuw te doen'); Sync.changed(); }
   },
 
   process() {
