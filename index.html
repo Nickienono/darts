@@ -32,9 +32,14 @@
   </header>
   <div id="camMini" class="camholder mini" hidden></div>
   <div id="miniBar" class="minibar" hidden>
-    <span class="camstatus">–</span>
     <button id="btnCalMini" class="calq" title="Opnieuw kalibreren"></button>
+    <button class="lockbtn ghost small" title="Kalibratie vastzetten"></button>
     <button id="btnClearMini" class="ghost small">Bord leeg</button>
+  </div>
+  <div id="miniStatus" class="camstatus ministatus" hidden>–</div>
+  <div id="camOffBar" class="minibar" hidden>
+    <span class="empty">Camera uit — je tikt zelf in</span>
+    <button id="btnCamOnMini" class="small">Camera aan</button>
   </div>
   <div id="gview"></div>
   <div id="pad">
@@ -78,6 +83,7 @@
   </div>
   <p id="calText" class="caltext"></p>
   <div class="btnrow">
+    <button class="lockbtn ghost" title="Kalibratie vastzetten"></button>
     <button id="btnCal">Kalibreren</button>
     <button id="btnClear" class="ghost">Bord leeg</button>
   </div>

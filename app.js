@@ -804,6 +804,65 @@ const Cam = {
     return g;
   },
 
+  // grijsbeeld op volle resolutie (max 1280 breed), om de pijlpunt precies te vinden
+  fullLum() {
+    const W = Math.min(this.vw, 1280), H = Math.round(W * this.vh / this.vw);
+    if (!this.fc) { this.fc = document.createElement('canvas'); this.fctx = this.fc.getContext('2d', { willReadFrequently: true }); }
+    if (this.fc.width !== W) { this.fc.width = W; this.fc.height = H; }
+    this.fctx.drawImage(this.video, 0, 0, W, H);
+    return { d: this.fctx.getImageData(0, 0, W, H).data, W, H, s: W / this.vw };   // kleur, niet alleen grijs
+  },
+  setRef(g) { this.ref = g; this.refFull = this.fullLum(); },
+
+  // punt bijschaven: in een klein venster rond de grove punt, op volle resolutie, het veranderde pixel
+  // dat het dichtst bij de camera-kant ligt (= de punt in het bord)
+  sharpTip(bx, by, old, cur) {
+    if (!old || !cur || old.W !== cur.W) return [bx, by];
+    const W = cur.W, H = cur.H, s = cur.s, [vx, vy] = applyH(this.Hb2i, bx, by);
+    const x0 = Math.round(vx * s), y0 = Math.round(vy * s), R = Math.ceil(16 * W / this.PW);
+    // venster schuift richting camera: de echte punt ligt altijd aan die kant van de grove punt (nooit erachter)
+    const [Fx0, Fy0] = this.F, f0 = Math.hypot(Fx0 - bx, Fy0 - by) || 1, vf = applyH(this.Hb2i, bx + (Fx0 - bx) / f0 * 10, by + (Fy0 - by) / f0 * 10);
+    const fdx = vf[0] * s - x0, fdy = vf[1] * s - y0, fdl = Math.hypot(fdx, fdy) || 1;
+    const wx = x0 + fdx / fdl * R * .6, wy = y0 + fdy / fdl * R * .6;
+    const lo = this.sens * .55;                         // lagere drempel: ook de vage schacht meenemen
+    // kleurverschil: grijs metaal op een crème vak is even licht, maar wél een andere kleur
+    const A = cur.d, B = old.d, diff = i => { const j = i * 4; return Math.max(Math.abs(A[j] - B[j]), Math.abs(A[j + 1] - B[j + 1]), Math.abs(A[j + 2] - B[j + 2])); };
+    // startpunt: veranderd pixel vlak bij de grove punt
+    let start = -1, sd = Infinity;
+    const r0 = Math.ceil(2 * W / this.PW);
+    for (let y = Math.max(1, y0 - r0); y <= Math.min(H - 2, y0 + r0); y++) for (let x = Math.max(1, x0 - r0); x <= Math.min(W - 2, x0 + r0); x++) {
+      const i = y * W + x; if (diff(i) > this.sens) { const d = (x - x0) ** 2 + (y - y0) ** 2; if (d < sd) { sd = d; start = i; } }
+    }
+    if (start < 0) return [bx, by];
+    // groeien over aaneengesloten veranderde pixels (zelfde pijl), binnen het venster
+    const seen = new Set([start]), st = [start], reg = [];
+    while (st.length && reg.length < 8000) {
+      const i = st.pop(), x = i % W, y = (i / W) | 0; reg.push(i);
+      for (const q of [i - 1, i + 1, i - W, i + W]) {
+        const qx = q % W, qy = (q / W) | 0;
+        if (seen.has(q) || qx < 1 || qy < 1 || qx > W - 2 || qy > H - 2 || Math.abs(qx - wx) > R || Math.abs(qy - wy) > R) continue;
+        seen.add(q); if (diff(q) > lo) st.push(q);
+      }
+    }
+    // punt = uiterste kant richting camera; daarvan het midden over de breedte (geen afwijking naar één rand)
+    const [Fx, Fy] = this.F, fl = Math.hypot(Fx - bx, Fy - by) || 1;
+    const vF = applyH(this.Hb2i, bx + (Fx - bx) / fl * 10, by + (Fy - by) / fl * 10);   // 10 mm richting camera, in beeld
+    let dx = vF[0] * s - x0, dy = vF[1] * s - y0;
+    // lengterichting van de pijl (hoofdas van de vlek); de kant richting camera = de punt
+    if (reg.length > 12) {
+      let mx0 = 0, my0 = 0; for (const i of reg) { mx0 += i % W; my0 += (i / W) | 0; } mx0 /= reg.length; my0 /= reg.length;
+      let a = 0, b = 0, c = 0; for (const i of reg) { const X = i % W - mx0, Y = ((i / W) | 0) - my0; a += X * X; b += X * Y; c += Y * Y; }
+      const th = .5 * Math.atan2(2 * b, a - c), ex = Math.cos(th), ey = Math.sin(th);
+      const elong = (a + c + Math.hypot(a - c, 2 * b)) / (a + c - Math.hypot(a - c, 2 * b) + 1e-9);
+      if (elong > 4) { const sg = ex * dx + ey * dy >= 0 ? 1 : -1; dx = ex * sg; dy = ey * sg; }   // duidelijk langwerpig
+    }
+    const dl = Math.hypot(dx, dy) || 1, ux = dx / dl, uy = dy / dl;
+    let mx = -Infinity; const pr = reg.map(i => { const p = (i % W) * ux + ((i / W) | 0) * uy; if (p > mx) mx = p; return p; });
+    let sx = 0, sy = 0, n = 0;
+    reg.forEach((i, k) => { if (pr[k] > mx - 1.5) { sx += i % W; sy += (i / W) | 0; n++; } });
+    return applyH(this.Hi2b, (sx / n + .5) / s, (sy / n + .5) / s);
+  },
+
   // ---- kalibratie ----
   frame() {   // kleurenbeeld (640 breed) om de kalibratie te meten
     const W = 640, H = Math.round(640 * this.vh / this.vw);
@@ -825,6 +884,9 @@ const Cam = {
 
   findBoard() { return autoDetect(this.frame(), Math.max(this.vw, this.vh)); },
 
+  locked: store.get('dt_lock', true),
+  setLock(on) { this.locked = on; store.set('dt_lock', on); renderCalQ(); },
+
   setCal(pts, q) {
     this.cal = { pts, q, t: Date.now() }; this.q = q; this.lowQ = 0;
     store.set('dt_cal', this.cal); this.computeH(); renderCalQ();
@@ -835,7 +897,12 @@ const Cam = {
     const q = this.score();
     this.q = q; renderCalQ();
     if (q >= Q_OK) { this.lowQ = 0; return; }
-    if (++this.lowQ < 2) return;                 // eerst twee keer onder 'goed', dan pas bijstellen
+    if (++this.lowQ < 2) return;
+    // vastgezet (🔒): raster nooit zelf verschuiven, alleen waarschuwen als de camera echt bewogen is
+    if (this.locked) {
+      if (q < Q_BAD && this.lowQ === 2) { Snd.play('warn'); toast('Camera bewogen? Tik op de kalibratie om opnieuw te doen'); Sync.changed(); }
+      return;
+    }                 // eerst twee keer onder 'goed', dan pas bijstellen
     const r = this.autoCal(this.cal.pts);
     if (r.q >= Q_OK || r.q > q + .1) {
       this.setCal(r.pts, r.q);
@@ -847,11 +914,11 @@ const Cam = {
   process() {
     if (!this.mask || this.calMode || this.drag >= 0 || Wiz.isOpen) return;
     const g = this.grab(), m = this.mask, th = this.sens;
-    if (!this.ref) { this.ref = g; this.prev = g; this.still = 0; this.moving = false; return; }
+    if (!this.ref) { this.setRef(g); this.prev = g; this.still = 0; this.moving = false; return; }
     let motion = 0;
     for (let i = 0; i < g.length; i++) if (m[i] && Math.abs(g[i] - this.prev[i]) > th) motion++;
     this.prev = g;
-    if (motion > Math.max(15, this.maskCount * 0.002)) {
+    if (motion > Math.max(8, this.maskCount * 0.001)) {
       if (!this.moving) this.status('Beweging…');
       this.moving = true; this.still = 0;
     } else this.still++;
@@ -860,18 +927,23 @@ const Cam = {
     else if (!this.moving && this.still > 0 && this.still % 30 === 0) {
       // langzame lichtverandering opvangen
       let c = 0; for (let i = 0; i < g.length; i++) if (m[i] && Math.abs(g[i] - this.ref[i]) > th) c++;
-      if (c < this.maskCount * 0.01) this.ref = g;
+      // kleine verandering die NIET als beweging telde = misschien een dunne pijl: eerst kijken, nooit zomaar wegpoetsen
+      if (c >= 8 && !this.awaitClear && this.analyze(g, true)) return;
+      if (c < this.maskCount * 0.01) this.setRef(g);
     }
     if (!this.moving && this.still > 0 && this.still % 70 === 0) this.checkCal();
   },
 
-  analyze(g) {
+  // quiet = zachte controle (geen beweging gezien): alleen een duidelijke, compacte vlek telt als pijl
+  analyze(g, quiet) {
     const { PW, PH, mask: m, ref } = this, n = PW * PH, th = this.sens;
     const bin = new Uint8Array(n); let total = 0;
     for (let i = 0; i < n; i++) if (m[i] && Math.abs(g[i] - ref[i]) > th) { bin[i] = 1; total++; }
-    if (total < 20) { this.status('Klaar — gooi maar!'); return; }   // ruis
-    this.ref = g;
-    if (this.awaitClear || total > this.maskCount * 0.12) {
+    if (total < (quiet ? 8 : 10)) { if (!quiet) this.status('Klaar — gooi maar!'); return false; }   // ruis
+    if (quiet && total > this.maskCount * 0.05) return false;           // licht veranderd, geen pijl
+    const oldFull = this.refFull;
+    if (!quiet) this.setRef(g);
+    if (!quiet && (this.awaitClear || total > this.maskCount * 0.12)) {
       this.awaitClear = false; this.count = 0;
       this.status('Bord leeg — gooi maar!'); return;
     }
@@ -898,7 +970,10 @@ const Cam = {
       }
       if (comp.length > best.length) best = comp;
     }
-    if (best.length < 8) { this.status('Niets herkend — handmatig invoeren'); return; }
+    if (quiet) {
+      if (best.length < 8 || best.length < total * .4) return false;   // verspreide ruis/licht: geen pijl
+      this.setRef(g);
+    } else if (best.length < 8) { this.status('Niets herkend — handmatig invoeren'); return false; }
     // vlekken dichtbij meenemen (flight en punt kunnen los liggen)
     let cx = 0, cy = 0, x0 = PW, x1 = 0, y0 = PH, y1 = 0;
     for (const p of best) { const x = p % PW, y = (p / PW) | 0; cx += x; cy += y; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
@@ -913,12 +988,14 @@ const Cam = {
       const d = (this.bx[i] - Fx) ** 2 + (this.by[i] - Fy) ** 2;
       if (d < td) { td = d; tip = i; }
     }
-    const dart = boardScore(this.bx[tip], this.by[tip]);
-    dart.pt = [Math.round(this.bx[tip] * 10) / 10, Math.round(this.by[tip] * 10) / 10];   // echte plek, voor de computer
-    this.last = { x: this.bx[tip], y: this.by[tip], label: dart.label, t: Date.now() };
+    const [tx, ty] = this.sharpTip(this.bx[tip], this.by[tip], oldFull, this.refFull);
+    const dart = boardScore(tx, ty);
+    dart.pt = [Math.round(tx * 10) / 10, Math.round(ty * 10) / 10];   // echte plek, voor de computer
+    this.last = { x: tx, y: ty, label: dart.label, t: Date.now() };
     this.count++;
     this.status('Pijl: ' + dart.label);
     this.onDart(dart);
+    return true;
   },
 
   onDart(dart) {
@@ -988,6 +1065,7 @@ function renderCalQ() {
     el.textContent = `Kalibratie ${p}% · ${q >= Q_OK ? 'goed' : q >= Q_BAD ? 'matig' : 'slecht'}`;
     el.className = 'calq ' + (q >= Q_OK ? 'good' : q >= Q_BAD ? 'mid' : 'bad');
   });
+  $$('.lockbtn').forEach(b => { b.textContent = Cam.locked ? '🔒 Vast' : '🔓 Los'; b.classList.toggle('on', Cam.locked); b.hidden = !Cam.cal; });
 }
 
 /* =========================================================
@@ -1063,6 +1141,7 @@ const Wiz = {
   },
 
   success(q, auto) {
+    Cam.setLock(true);                                    // goed = vastzetten, blijft zo tot jij opnieuw kalibreert
     Snd.play('whistle');
     if (navigator.vibrate) navigator.vibrate([40, 60, 40]);
     this.auto = !!auto;
@@ -1109,7 +1188,9 @@ function updateCam() {
   if (Wiz.isOpen) return;                     // wizard regelt de camera zelf
   if (curPage !== 'camera') updateCam.page = curPage;
   const inGame = curPage === 'game' && Cam.enabled && Cam.cal;
-  $('#camMini').hidden = $('#miniBar').hidden = !inGame;
+  $('#camMini').hidden = $('#miniBar').hidden = $('#miniStatus').hidden = !inGame;
+  $('#camOffBar').hidden = !(curPage === 'game' && !Cam.enabled);
+  renderCalQ();
   if (curPage === 'camera') {
     Cam.attach('#camBig'); Cam.calText();
     // nog niet (goed) gekalibreerd? dan meteen vanzelf het bord zoeken, 1x per bezoek
@@ -1154,6 +1235,8 @@ function wire() {
   $('#btnCalMini').onclick = () => Wiz.open(null, true);
   $('#wizRedo').onclick = () => Wiz.taps();
   $('#wiz20').onclick = () => Wiz.fix20();
+  $$('.lockbtn').forEach(b => b.onclick = () => { Cam.setLock(!Cam.locked); toast(Cam.locked ? 'Kalibratie vastgezet 🔒' : 'Kalibratie los: stelt zichzelf bij'); });
+  $('#btnCamOnMini').onclick = () => { Cam.enabled = true; store.set('dt_camon', true); $('#camOn').checked = true; Wiz.open(() => {}); };
   $('#wizAuto').onclick = () => { const cb = Wiz.cb; Cam.calMode = false; Wiz.isOpen = false; Wiz.open(cb, true); };
   $('#wizAnyway').onclick = () => Wiz.close(true);
   $('#wizSkip').onclick = () => {
