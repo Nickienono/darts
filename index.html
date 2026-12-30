@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#000000">
+<title>Dart Trainer</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- HOME -->
+<section id="home" class="page">
+  <h1>DART<span class="red">.</span>TRAINER</h1>
+  <p class="sub">Kies een training</p>
+  <div id="gameList"></div>
+  <p class="tip">Tip: open in Chrome → ⋮ → <b>Toevoegen aan startscherm</b> om hem als app te installeren.</p>
+</section>
+
+<!-- GAME -->
+<section id="game" class="page" hidden>
+  <header class="ghead">
+    <button id="btnBack" class="ghost">‹ Menu</button>
+    <h2 id="gtitle"></h2>
+    <button id="btnCamToggle" class="ghost">CAM</button>
+  </header>
+  <div id="camMini" class="camholder mini" hidden></div>
+  <div id="miniBar" class="minibar" hidden>
+    <span class="camstatus">–</span>
+    <button id="btnClearMini" class="ghost small">Bord leeg</button>
+  </div>
+  <div id="gview"></div>
+  <div id="pad">
+    <div class="mult">
+      <button data-m="1">Single</button>
+      <button data-m="2">Double</button>
+      <button data-m="3">Triple</button>
+    </div>
+    <div class="nums" id="nums"></div>
+    <div class="extra">
+      <button data-n="25">25</button>
+      <button data-bull="1">Bull</button>
+      <button data-miss="1">Mis</button>
+      <button data-undo="1" class="undo">↶</button>
+    </div>
+  </div>
+</section>
+
+<!-- STATS -->
+<section id="stats" class="page" hidden>
+  <h1>STATS</h1>
+  <div id="statList"></div>
+  <button id="btnWipe" class="ghost danger">Alle stats wissen</button>
+</section>
+
+<!-- CAMERA -->
+<section id="camera" class="page" hidden>
+  <h1>CAMERA</h1>
+  <div id="camBig" class="camholder">
+    <div id="camwrap">
+      <video id="video" playsinline muted autoplay></video>
+      <canvas id="overlay"></canvas>
+    </div>
+  </div>
+  <div class="camstatus big-status">Camera uit</div>
+  <p id="calText" class="caltext"></p>
+  <div class="btnrow">
+    <button id="btnCal">Kalibreren</button>
+    <button id="btnClear" class="ghost">Bord leeg</button>
+  </div>
+  <label class="row"><input type="checkbox" id="camOn"> Camera gebruiken tijdens spelen</label>
+  <label class="row">Gevoeligheid <input type="range" id="sens" min="10" max="60"></label>
+  <div id="camLog" class="camlog"></div>
+  <details class="help">
+    <summary>Zo zet je het op</summary>
+    <ol>
+      <li>Zet je telefoon <b>vast</b> in de houder, schuin onder of naast het bord (± 40–70 cm), zodat het hele bord in beeld is. Nooit voor de werplijn!</li>
+      <li>Zet de lamp aan. Gelijkmatig licht = betere detectie.</li>
+      <li>Tik op <b>Kalibreren</b> en tik de 4 punten aan op de <b>buitenrand van de dubbel-ring</b>: midden van de 20, de 6, de 3 en de 11.</li>
+      <li>Klopt het rode raster niet precies? Sleep de 4 rode bolletjes tot de lijnen op de draden liggen.</li>
+      <li>Gooi een pijl: na ± een halve seconde stilstand ziet de app hem. Na 3 pijlen (of bust) trek je ze eruit en gaat hij vanzelf verder.</li>
+      <li>Fout gelezen? Tik ↶ en voer hem handmatig in.</li>
+    </ol>
+  </details>
+</section>
+
+<nav id="nav">
+  <button data-page="home" class="on">Spelen</button>
+  <button data-page="stats">Stats</button>
+  <button data-page="camera">Camera</button>
+</nav>
+
+<div id="done" class="modal" hidden>
+  <div class="card">
+    <h2>KLAAR</h2>
+    <p id="doneText"></p>
+    <button id="btnAgain">Opnieuw</button>
+    <button id="btnMenu" class="ghost">Menu</button>
+    <button id="btnDoneUndo" class="ghost small">↶ Laatste pijl terug</button>
+  </div>
+</div>
+
+<div id="toast" hidden></div>
+
+<script src="app.js"></script>
+</body>
+</html>
