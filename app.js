@@ -148,57 +148,103 @@ function renderHome() {
 function renderStats() { $('#statList').innerHTML = statsHTML(store.get('dt_results', [])); }
 
 /* =========================================================
-   KOPPELEN — telefoon praat met de eigen server (server.py)
-   De server bewaart de status; de computer leest die met een token.
+   KOPPELEN — via relay.js (online, versleuteld). Werkt overal:
+   telefoon en computer hoeven niet op hetzelfde wifi te zitten.
+   Elke gekoppelde computer heeft een eigen kanaal + sleutel.
    ========================================================= */
 const Sync = {
-  device: (() => {
-    let id = store.get('dt_device', null);
-    if (!id) {
-      id = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
-      store.set('dt_device', id);
-    }
-    return id;
-  })(),
-  available: false, rev: 1, sentRev: 0, paired: 0, ips: [], port: 0, code: null, codeUntil: 0,
+  computers: store.get('dt_computers', []),   // [{id, name, ch, key, created}]
+  keys: {},                                   // ch -> CryptoKey
+  pairing: null,                              // {code, until, kp?}
+  seenCmd: new Set(),
+  timer: null,
 
   async init() {
-    try {
-      const r = await fetch('api/info', { cache: 'no-store' });
-      if (!r.ok) throw new Error();
-      const j = await r.json();
-      this.available = !!j.ok; this.ips = j.ips || []; this.port = j.port;
-    } catch (e) { this.available = false; }
+    for (const c of this.computers) this.keys[c.ch] = await aesKey(c.key);
+    Relay.onStatus(() => renderKoppel());
+    Relay.on((t, s) => this.onMsg(t, s));
+    this.computers.forEach(c => Relay.sub(T.cmd(c.ch)));
+    Relay.onStatus(ok => { if (ok) this.pushAll(); });
+    Relay.start();
+    setInterval(() => this.beat(), 5000);
     renderKoppel();
-    if (this.available) this.loop();
   },
 
-  changed() { this.rev++; },
+  save() { store.set('dt_computers', this.computers); },
 
-  async loop() {
-    const body = { device: this.device }, rev = this.rev;
-    if (rev !== this.sentRev) body.state = snapshot();
+  // status gewijzigd -> na korte pauze naar alle computers sturen
+  changed() { clearTimeout(this.timer); this.timer = setTimeout(() => this.pushAll(), 250); },
+
+  async pushAll() {
+    if (!Relay.ok || !this.computers.length) return;
+    const snap = snapshot();
+    for (const c of this.computers) Relay.pub(T.state(c.ch), await seal(this.keys[c.ch], snap), true);
+  },
+
+  async beat() {
+    if (!Relay.ok) return;
+    for (const c of this.computers) Relay.pub(T.beat(c.ch), await seal(this.keys[c.ch], { t: Date.now(), cam: !!Cam.stream }));
+  },
+
+  // ---- koppelen ----
+  newCode() {
+    if (this.pairing) Relay.unsub(T.pair(this.pairing.code));
+    const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1e6).padStart(6, '0');
+    this.pairing = { code, until: Date.now() + 10 * 60e3 };
+    Relay.sub(T.pair(code));
+    renderKoppel();
+  },
+
+  async onMsg(topic, text) {
+    const p = this.pairing;
+    if (p && topic === T.pair(p.code)) {
+      if (Date.now() > p.until || p.busy) return;      // alleen het eerste verzoek telt
+      p.busy = true;
+      try {
+        const hello = JSON.parse(text);
+        if (typeof hello.pub !== 'string' || typeof hello.nonce !== 'string' || !/^[0-9a-f]{8,64}$/.test(hello.nonce)) throw new Error();
+        const { kp, pub } = await ecdhPair();
+        const shared = await ecdhShared(kp, hello.pub);
+        const comp = { id: rid(6), name: String(hello.name || 'Computer').slice(0, 40), ch: rid(16), key: newAesRaw(), created: Date.now() };
+        this.keys[comp.ch] = await aesKey(comp.key);
+        this.computers.push(comp); this.save();
+        Relay.sub(T.cmd(comp.ch));
+        Relay.pub(T.reply(p.code, hello.nonce), JSON.stringify({ pub, box: await seal(shared, { ch: comp.ch, key: comp.key, id: comp.id }) }));
+        Relay.unsub(T.pair(p.code));
+        this.pairing = null;
+        toast('Computer gekoppeld ✓');
+        renderKoppel();
+        this.pushAll();
+      } catch (e) { p.busy = false; }
+      return;
+    }
+    const comp = this.computers.find(c => topic === T.cmd(c.ch));
+    if (!comp) return;
     try {
-      const r = await this.post('api/sync', body);
-      if (body.state) this.sentRev = rev;
-      if (r.paired !== this.paired) { this.paired = r.paired; renderKoppel(); }
-      for (const c of r.cmds || []) applyCmd(c);
+      const cmd = await unseal(this.keys[comp.ch], text);
+      // oude of dubbele opdrachten negeren
+      if (!cmd || Math.abs(Date.now() - cmd.ts) > 120e3 || this.seenCmd.has(cmd.n)) return;
+      this.seenCmd.add(cmd.n);
+      if (cmd.type === 'bye') return this.remove(comp.id, false);
+      applyCmd(cmd);
     } catch (e) {}
-    setTimeout(() => this.loop(), 1000);
   },
 
-  async post(url, data) {
-    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || 'Fout');
-    return j;
+  async remove(id, tellComputer = true) {
+    const c = this.computers.find(x => x.id === id); if (!c) return;
+    if (tellComputer) Relay.pub(T.state(c.ch), await seal(this.keys[c.ch], { revoked: true }), true);
+    else Relay.pub(T.state(c.ch), '', true);   // bewaarde status wissen
+    Relay.unsub(T.cmd(c.ch));
+    this.computers = this.computers.filter(x => x.id !== id); this.save();
+    delete this.keys[c.ch];
+    renderKoppel();
   },
 };
 
 // Wat de computer te zien krijgt.
 function snapshot() {
   return {
-    results: store.get('dt_results', []),
+    results: store.get('dt_results', []).slice(-300),
     session: S ? { key: S.key, opts: S.opts, darts: S.darts, done: S.state.done } : null,
     page: curPage, cam: !!Cam.stream, t: Date.now(),
   };
@@ -234,44 +280,35 @@ function fixDart(i, d, who) {
 }
 
 function renderKoppel() {
-  const el = $('#kpBody'); if (!el) return;
-  if (!Sync.available) {
-    el.innerHTML = `<div class="scard"><p>Koppelen werkt alleen als je de app opent via je <b>eigen telefoon-server</b>
-      (<span class="mono">http://localhost:8080</span>). Je gebruikt hem nu via <span class="mono">${location.host}</span>.</p>
-      <p class="empty">Hoe je de server start staat in <b>LEESMIJ</b> op GitHub (Termux, ± 5 minuten).</p></div>`;
-    return;
-  }
-  const left = Math.max(0, Math.round((Sync.codeUntil - Date.now()) / 1000));
-  const codeHTML = Sync.code && left > 0
-    ? `<div class="kpcode">${Sync.code.slice(0, 3)} ${Sync.code.slice(3)}</div><p class="empty">Nog ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} geldig · werkt één keer</p>`
+  const el = $('#kpBody'); if (!el || curPage !== 'koppel') return;
+  const viewUrl = location.origin + location.pathname.replace(/[^/]*$/, '') + 'kijk.html';
+  const conn = Relay.ok ? '<p class="ok">● Online — koppelen werkt overal</p>'
+    : '<p class="red">○ Geen verbinding met de koppeldienst (internet nodig)</p>';
+  const p = Sync.pairing, left = p ? Math.max(0, Math.round((p.until - Date.now()) / 1000)) : 0;
+  const codeHTML = p && left > 0
+    ? `<div class="kpcode">${p.code.slice(0, 3)} ${p.code.slice(3)}</div><p class="empty">Nog ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} geldig · werkt één keer</p>`
     : '';
   el.innerHTML = `
-    <div class="scard"><p class="ok">● Server draait op je telefoon</p>
-      <p>Open op je computer (zelfde wifi):</p>
-      ${Sync.ips.map(ip => `<div class="mono big-url">http://${ip}:${Sync.port}/kijk.html</div>`).join('') || '<p class="empty">Geen wifi-adres gevonden</p>'}
+    <div class="scard">${conn}
+      <p>Open op je computer, waar je ook bent:</p>
+      <div class="mono big-url">${viewUrl}</div>
     </div>
     <div class="scard"><h2>Koppelcode</h2>
       <p class="empty">Vul deze code in op de computer. Elke computer krijgt daarna een eigen unieke sleutel.</p>
       ${codeHTML}
-      <button id="btnNewCode">${codeHTML ? 'Nieuwe code' : 'Maak koppelcode'}</button>
+      <button id="btnNewCode" ${Relay.ok ? '' : 'disabled'}>${codeHTML ? 'Nieuwe code' : 'Maak koppelcode'}</button>
     </div>
-    <div class="scard"><p>Gekoppelde computers: <b>${Sync.paired}</b></p>
-      ${Sync.paired ? '<button id="btnUnpair" class="ghost danger">Alles ontkoppelen</button>' : ''}
+    <div class="scard"><h2>Gekoppelde computers (${Sync.computers.length})</h2>
+      ${Sync.computers.map(c => `<div class="kprow"><span>${c.name.replace(/[<>&]/g, '')}<br><span class="empty">sinds ${new Date(c.created).toLocaleDateString('nl-NL')}</span></span>
+        <button class="ghost small" data-unpair="${c.id}">Ontkoppel</button></div>`).join('') || '<p class="empty">Nog geen</p>'}
     </div>`;
-  $('#btnNewCode').onclick = async () => {
-    try {
-      const r = await Sync.post('api/pair/new', { device: Sync.device });
-      Sync.code = r.code; Sync.codeUntil = Date.now() + r.ttl * 1000; renderKoppel();
-    } catch (e) { toast('Mislukt: ' + e.message); }
-  };
-  const un = $('#btnUnpair');
-  if (un) un.onclick = async () => {
-    if (!un.dataset.arm) { un.dataset.arm = 1; un.textContent = 'Zeker weten? Tik nog een keer'; return; }
-    try { await Sync.post('api/unpair', { device: Sync.device }); Sync.paired = 0; renderKoppel(); toast('Alle computers ontkoppeld'); }
-    catch (e) { toast('Mislukt: ' + e.message); }
-  };
+  $('#btnNewCode').onclick = () => Sync.newCode();
+  el.querySelectorAll('[data-unpair]').forEach(b => b.onclick = () => {
+    if (!b.dataset.arm) { b.dataset.arm = 1; b.textContent = 'Zeker?'; return; }
+    Sync.remove(b.dataset.unpair); toast('Computer ontkoppeld');
+  });
 }
-setInterval(() => { if (curPage === 'koppel' && Sync.code) renderKoppel(); }, 1000);
+setInterval(() => { if (curPage === 'koppel' && Sync.pairing) renderKoppel(); }, 1000);
 
 /* =========================================================
    CAMERA

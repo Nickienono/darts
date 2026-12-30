@@ -1,49 +1,59 @@
 'use strict';
-/* DART TRAINER — computer-scherm. Leest de status van je telefoon via de telefoon-server. */
+/* DART TRAINER — computer-scherm. Werkt overal: praat versleuteld met je telefoon via relay.js. */
 
-const V = { token: store.get('dt_token', null), timer: null, lastKey: '', sess: null };
+const V = {
+  link: store.get('dt_link', null),     // {ch, key, id} — de unieke sleutel van deze browser
+  key: null, lastBeat: 0, sess: null, lastKey: '',
+};
 
-async function api(url, opts = {}) {
-  const headers = { 'Content-Type': 'application/json' };
-  if (V.token) headers['X-Token'] = V.token;      // unieke sleutel van deze browser (niet in de URL)
-  const r = await fetch(url, { cache: 'no-store', ...opts, headers });
-  const j = await r.json().catch(() => ({}));
-  if (r.status === 401) { forget('Deze computer is ontkoppeld. Vraag een nieuwe code op je telefoon.'); throw new Error('401'); }
-  if (!r.ok) throw new Error(j.error || 'Fout');
-  return j;
+function showMode() {
+  $('#pairBox').hidden = !!V.link;
+  $('#live').hidden = !V.link;
+  status();
+}
+
+function status() {
+  const st = $('#vstatus');
+  if (!V.link) { st.textContent = Relay.ok ? '' : '○ Verbinden…'; return; }
+  const online = Date.now() - V.lastBeat < 12000;
+  st.textContent = !Relay.ok ? '○ Geen internetverbinding' : online ? '● Telefoon verbonden' : '○ Telefoon offline — laatste gegevens';
+  st.classList.toggle('off', !Relay.ok || !online);
+}
+setInterval(status, 2000);
+
+async function activate() {
+  V.key = await aesKey(V.link.key);
+  Relay.sub(T.state(V.link.ch));
+  Relay.sub(T.beat(V.link.ch));
+  const cached = store.get('dt_cache', null);   // laatst bekende stand tonen tot er verse data is
+  if (cached) render(cached);
 }
 
 function forget(msg) {
-  V.token = null; store.set('dt_token', null); V.lastKey = '';
+  if (V.link) { Relay.unsub(T.state(V.link.ch)); Relay.unsub(T.beat(V.link.ch)); }
+  V.link = null; V.key = null; store.set('dt_link', null); store.set('dt_cache', null); V.lastKey = '';
   showMode(); $('#pairMsg').textContent = msg || '';
 }
 
-function showMode() {
-  $('#pairBox').hidden = !!V.token;
-  $('#live').hidden = !V.token;
-  if (!V.token) $('#vstatus').textContent = '';
-}
-
-async function poll() {
-  clearTimeout(V.timer);
-  if (!V.token) return;
+Relay.on(async (topic, text) => {
+  if (!V.link || !V.key) return;
   try {
-    const j = await api('api/state');
-    const st = $('#vstatus');
-    st.textContent = j.online ? '● Telefoon verbonden' : '○ Telefoon offline';
-    st.classList.toggle('off', !j.online);
-    const key = JSON.stringify(j.state);
-    if (key !== V.lastKey) { V.lastKey = key; render(j.state); }
-  } catch (e) {
-    if (e.message === '401') return;
-    $('#vstatus').textContent = '○ Telefoon-server niet bereikbaar';
-    $('#vstatus').classList.add('off');
-  }
-  V.timer = setTimeout(poll, 1000);
-}
+    if (topic === T.beat(V.link.ch)) { await unseal(V.key, text); V.lastBeat = Date.now(); status(); return; }
+    if (topic === T.state(V.link.ch)) {
+      if (!text) return;
+      const state = await unseal(V.key, text);
+      if (state.revoked) return forget('Je telefoon heeft deze computer ontkoppeld. Maak een nieuwe code om opnieuw te koppelen.');
+      store.set('dt_cache', state);
+      render(state);
+    }
+  } catch (e) { /* niet voor ons / beschadigd */ }
+});
+Relay.onStatus(status);
 
 function render(state) {
-  if (!state) { $('#vtitle').textContent = 'Nog geen gegevens'; return; }
+  const key = JSON.stringify(state);
+  if (key === V.lastKey) return;
+  V.lastKey = key;
   $('#vstats').innerHTML = statsHTML(state.results || []);
   const s = state.session;
   if (!s || !GAMES[s.key]) {
@@ -61,7 +71,6 @@ function render(state) {
   $('#vtitle').textContent = g.name + (s.done ? ' · klaar' : '');
   $('#vview').innerHTML = g.view(gs);
 
-  // laatste beurt: posities op het bord + lijst met wijzig-knoppen
   const idx = visitIndices(gs, darts.length);
   const items = idx.map((i, k) => {
     const d = darts[i], ok = s.key === 'zone' ? GAMES.zone.hit(gs, d) : undefined;
@@ -79,13 +88,14 @@ function render(state) {
 // pijl uit de opgeslagen status (behoudt camera-positie)
 function dartFromSpec2(raw) {
   const d = dartFromSpec(raw) || mkDart(0, 0);
-  if (Array.isArray(raw.pt) && raw.pt.length === 2) d.pt = [+raw.pt[0], +raw.pt[1]];
+  if (raw && Array.isArray(raw.pt) && raw.pt.length === 2) d.pt = [+raw.pt[0], +raw.pt[1]];
   return d;
 }
 
 async function sendCmd(cmd) {
-  try { await api('api/cmd', { method: 'POST', body: JSON.stringify({ cmd }) }); toast('Verstuurd naar je telefoon'); }
-  catch (e) { if (e.message !== '401') toast('Mislukt: ' + e.message); }
+  if (!V.link) return;
+  const ok = Relay.pub(T.cmd(V.link.ch), await seal(V.key, { ...cmd, ts: Date.now(), n: rid(8) }));
+  toast(ok ? 'Verstuurd naar je telefoon' : 'Geen verbinding');
 }
 
 $('#vdarts').addEventListener('click', e => {
@@ -95,24 +105,43 @@ $('#vdarts').addEventListener('click', e => {
 });
 $('#vUndo').onclick = () => V.sess && sendCmd({ type: 'undo', seed: V.sess.seed });
 
+// ---- koppelen met code ----
 $('#pairForm').addEventListener('submit', async e => {
   e.preventDefault();
   const code = $('#pairCode').value.replace(/\D/g, '');
-  if (code.length !== 6) { $('#pairMsg').textContent = 'Vul 6 cijfers in'; return; }
-  try {
-    const j = await api('api/pair/claim', { method: 'POST', body: JSON.stringify({ code, name: navigator.platform || 'computer' }) });
-    V.token = j.token; store.set('dt_token', j.token);
-    $('#pairMsg').textContent = ''; $('#pairCode').value = '';
-    showMode(); poll();
-  } catch (err) { $('#pairMsg').textContent = err.message; }
+  const msg = $('#pairMsg');
+  if (code.length !== 6) { msg.textContent = 'Vul 6 cijfers in'; return; }
+  if (!Relay.ok) { msg.textContent = 'Nog geen verbinding, probeer zo opnieuw'; return; }
+  msg.textContent = 'Bezig met koppelen…';
+  const { kp, pub } = await ecdhPair();
+  const nonce = rid(8), replyTopic = T.reply(code, nonce);
+  let done = false;
+  const handler = async (topic, text) => {
+    if (done || topic !== replyTopic) return;
+    try {
+      const r = JSON.parse(text);
+      const shared = await ecdhShared(kp, r.pub);
+      const link = await unseal(shared, r.box);
+      done = true; Relay.unsub(replyTopic);
+      V.link = { ch: link.ch, key: link.key, id: link.id }; store.set('dt_link', V.link);
+      msg.textContent = ''; $('#pairCode').value = '';
+      showMode(); activate();
+    } catch (err) { /* hoort niet bij ons */ }
+  };
+  Relay.on(handler);
+  Relay.sub(replyTopic);
+  const name = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || 'Computer';
+  setTimeout(() => Relay.pub(T.pair(code), JSON.stringify({ pub, nonce, name: name + ' · browser' })), 400);
+  setTimeout(() => { if (!done) { Relay.unsub(replyTopic); msg.textContent = 'Geen antwoord. Klopt de code, en staat de Koppel-tab open op je telefoon?'; } }, 15000);
 });
 
 let logoutArm = false;
 $('#vLogout').onclick = async e => {
   if (!logoutArm) { logoutArm = true; e.target.textContent = 'Zeker weten? Klik nog een keer'; return; }
-  try { await api('api/logout', { method: 'POST', body: '{}' }); } catch (err) {}
+  await sendCmd({ type: 'bye' });
   forget('Ontkoppeld.');
 };
 
+Relay.start();
 showMode();
-poll();
+if (V.link) activate();

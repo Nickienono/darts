@@ -1,6 +1,6 @@
 // Network-first: altijd de nieuwste versie als je online bent, anders uit de cache.
-const CACHE = 'darts-v3';
-const FILES = ['./', 'index.html', 'style.css', 'core.js', 'app.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
+const CACHE = 'darts-v4';
+const FILES = ['./', 'index.html', 'kijk.html', 'style.css', 'core.js', 'relay.js', 'app.js', 'viewer.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));
