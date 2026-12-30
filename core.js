@@ -273,9 +273,11 @@ const GAMES = {
     },
     apply(s, d) {
       const ok = this.hit(s, d);
+      s.ev = ok ? 'hit' : '';
       s.cur.push({ label: d.label, ok });
       if (s.cur.length === 3) {
         const vh = s.cur.filter(x => x.ok).length;
+        if (vh === 3) s.ev = 'good';                        // 3x raak = fluitje
         s.hits += vh; s.darts += 3; s.vlog.push(vh);
         s.last = s.cur; s.cur = []; s.round++;
         if (s.round === s.visits) s.done = true;
@@ -307,16 +309,20 @@ const GAMES = {
     stat: { k: 'avg', label: '3-dart gem.', hi: true, dec: 1 },
     create: () => ({ rem: 501, visitStart: 501, cur: [], last: [], darts: 0, dblAtt: 0, done: false, msg: '' }),
     apply(s, d) {
-      s.msg = '';
+      s.msg = ''; s.ev = '';
       if ((s.rem <= 40 && s.rem % 2 === 0) || s.rem === 50) s.dblAtt++;
       s.darts++; s.cur.push(d);
       const nr = s.rem - d.score;
       if (nr < 0 || nr === 1 || (nr === 0 && !d.dbl)) {
-        s.msg = 'BUST'; s.rem = s.visitStart; s.last = s.cur; s.cur = []; return;
+        s.msg = 'BUST'; s.ev = 'bust'; s.rem = s.visitStart; s.last = s.cur; s.cur = []; return;
       }
       s.rem = nr;
       if (nr === 0) { s.done = true; s.last = s.cur; s.cur = []; return; }
-      if (s.cur.length === 3) { s.last = s.cur; s.cur = []; s.visitStart = s.rem; }
+      if (s.cur.length === 3) {
+        const vs = s.visitStart - s.rem;
+        s.ev = vs === 180 ? 'max' : vs >= 100 ? 'good' : '';   // 100+ = fluitje
+        s.last = s.cur; s.cur = []; s.visitStart = s.rem;
+      }
     },
     avg: s => s.darts ? (501 - s.rem) / s.darts * 3 : 0,
     view(s) {
@@ -340,12 +346,16 @@ const GAMES = {
     stat: { k: 'darts', label: 'darts', hi: false, dec: 0 },
     create: () => ({ target: 1, darts: 0, hits: 0, cur: [], last: [], done: false }),
     apply(s, d) {
+      s.ev = ''; s.vh = s.vh || 0;
       s.darts++; s.cur.push(d);
       if (d.n === s.target) {
-        s.hits++;
+        s.hits++; s.vh++; s.ev = 'hit';
         if (s.target === 25) s.done = true; else s.target = s.target === 20 ? 25 : s.target + 1;
       }
-      if (s.cur.length === 3 || s.done) { s.last = s.cur; s.cur = []; }
+      if (s.cur.length === 3 || s.done) {
+        if (s.vh === 3) s.ev = 'good';                      // 3x raak = fluitje
+        s.last = s.cur; s.cur = []; s.vh = 0;
+      }
     },
     view(s) {
       return `<div class="label">Doel</div><div class="big">${s.target === 25 ? 'BULL' : s.target}</div>${slots(s.cur, s.last)}
@@ -366,9 +376,11 @@ const GAMES = {
     create: () => ({ score: 27, round: 0, cur: [], last: [], rh: 0, hits: 0, done: false, lost: false }),
     apply(s, d) {
       const t = BOB_T[s.round], v = t === 25 ? 50 : t * 2;
+      s.ev = '';
       s.cur.push(d);
-      if (d.n === t && d.m === 2) { s.score += v; s.rh++; s.hits++; }
+      if (d.n === t && d.m === 2) { s.score += v; s.rh++; s.hits++; s.ev = 'hit'; }
       if (s.cur.length === 3) {
+        s.ev = s.rh === 3 ? 'good' : s.rh ? s.ev : 'miss';
         if (!s.rh) s.score -= v;
         s.last = s.cur; s.cur = []; s.rh = 0; s.round++;
         if (s.score <= 0) { s.done = true; s.lost = true; } else if (s.round === 21) s.done = true;
@@ -403,7 +415,9 @@ const GAMES = {
       if (nr === 0 && d.dbl) end = 'ok';
       else if (nr <= 1) end = 'fail';
       else { s.rem = nr; if (s.cur.length === 3) end = 'fail'; }
+      s.ev = '';
       if (!end) { s.msg = ''; return; }
+      s.ev = end === 'ok' ? 'good' : 'miss';
       if (end === 'ok') s.ok++;
       s.msg = end; s.last = s.cur; s.cur = []; s.i++;
       if (s.i === s.targets.length) s.done = true; else s.rem = s.targets[s.i];
@@ -421,3 +435,41 @@ const GAMES = {
   },
 };
 
+
+/* ---------- geluid (zelf opgewekt, geen bestanden nodig) ---------- */
+const Snd = {
+  on: store.get('dt_sound', true), ctx: null,
+  unlock() {
+    if (!this.ctx) { try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; } }
+    if (this.ctx.state === 'suspended') this.ctx.resume();
+  },
+  // één toon: freq -> f2 (glijden), duur, golfvorm, volume, starttijd
+  tone(f, dur, { f2 = f, type = 'sine', vol = .25, at = 0 } = {}) {
+    const c = this.ctx, t = c.currentTime + at, o = c.createOscillator(), g = c.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f2, t + dur);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .01); g.gain.exponentialRampToValueAtTime(.001, t + dur);
+    o.connect(g).connect(c.destination); o.start(t); o.stop(t + dur + .02);
+  },
+  play(name) {
+    if (!this.on) return;
+    this.unlock(); if (!this.ctx) return;
+    const T = (f, d, o) => this.tone(f, d, o);
+    switch (name) {
+      case 'dart': T(900, .05, { type: 'triangle', vol: .18 }); break;                        // pijl gezien
+      case 'hit': T(1320, .09, { vol: .22 }); T(1760, .12, { vol: .18, at: .07 }); break;       // raak
+      case 'whistle':                                                                            // positief fluitje
+        T(1400, .13, { f2: 2300, vol: .22 }); T(1700, .26, { f2: 2900, vol: .22, at: .16 }); break;
+      case 'start': [660, 880, 1320].forEach((f, i) => T(f, i === 2 ? .3 : .12, { type: 'square', vol: .09, at: i * .18 })); break;
+      case 'bust': T(420, .35, { f2: 140, type: 'sawtooth', vol: .1 }); break;
+      case 'miss': T(330, .16, { f2: 250, type: 'triangle', vol: .14 }); break;
+      case 'max': case 'done':                                                                   // fanfare
+        [523, 659, 784, 1047].forEach((f, i) => T(f, i === 3 ? .45 : .14, { type: 'square', vol: .08, at: i * .13 }));
+        if (name === 'max') T(1400, .3, { f2: 2600, vol: .18, at: .65 }); break;
+      case 'warn': T(520, .14, { type: 'square', vol: .08 }); T(390, .2, { type: 'square', vol: .08, at: .18 }); break;
+    }
+  },
+  // gebeurtenis uit een spel -> geluid
+  forEvent(ev) { this.play({ hit: 'hit', good: 'whistle', max: 'max', bust: 'bust', miss: 'miss' }[ev] || 'dart'); },
+  toggle() { this.on = !this.on; store.set('dt_sound', this.on); if (this.on) this.play('hit'); return this.on; },
+};
+addEventListener('pointerdown', () => Snd.unlock(), { once: true });

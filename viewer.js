@@ -16,7 +16,8 @@ function status() {
   const st = $('#vstatus');
   if (!V.link) { st.textContent = Relay.ok ? '' : '○ Verbinden…'; return; }
   const online = Date.now() - V.lastBeat < 12000;
-  st.textContent = !Relay.ok ? '○ Geen internetverbinding' : online ? '● Telefoon verbonden' : '○ Telefoon offline — laatste gegevens';
+  const q = V.cam && V.cam.cam && V.cam.q != null ? ` · camera ${Math.round(V.cam.q * 100)}%${V.cam.q < 0.6 ? ' ⚠' : ''}` : V.cam && V.cam.cam ? ' · camera aan' : '';
+  st.textContent = !Relay.ok ? '○ Geen internetverbinding' : online ? '● Telefoon verbonden' + q : '○ Telefoon offline — laatste gegevens';
   st.classList.toggle('off', !Relay.ok || !online);
 }
 setInterval(status, 2000);
@@ -24,37 +25,49 @@ setInterval(status, 2000);
 async function activate() {
   V.key = await aesKey(V.link.key);
   Relay.sub(T.state(V.link.ch));
+  Relay.sub(T.res(V.link.ch));
   Relay.sub(T.beat(V.link.ch));
-  const cached = store.get('dt_cache', null);   // laatst bekende stand tonen tot er verse data is
+  // laatst bekende stand tonen tot er verse data is
+  V.results = store.get('dt_cache_res', []);
+  renderStats();
+  const cached = store.get('dt_cache', null);
   if (cached) render(cached);
 }
 
 function forget(msg) {
-  if (V.link) { Relay.unsub(T.state(V.link.ch)); Relay.unsub(T.beat(V.link.ch)); }
-  V.link = null; V.key = null; store.set('dt_link', null); store.set('dt_cache', null); V.lastKey = '';
+  if (V.link) { Relay.unsub(T.state(V.link.ch)); Relay.unsub(T.res(V.link.ch)); Relay.unsub(T.beat(V.link.ch)); }
+  V.link = null; V.key = null; store.set('dt_link', null); store.set('dt_cache', null); store.set('dt_cache_res', []); V.lastKey = '';
   showMode(); $('#pairMsg').textContent = msg || '';
 }
 
 Relay.on(async (topic, text) => {
   if (!V.link || !V.key) return;
   try {
-    if (topic === T.beat(V.link.ch)) { await unseal(V.key, text); V.lastBeat = Date.now(); status(); return; }
+    if (topic === T.beat(V.link.ch)) { V.cam = await unseal(V.key, text); V.lastBeat = Date.now(); status(); return; }
+    if (topic === T.res(V.link.ch)) {
+      if (!text) return;
+      V.results = await unseal(V.key, text);
+      store.set('dt_cache_res', V.results); renderStats(); return;
+    }
     if (topic === T.state(V.link.ch)) {
       if (!text) return;
       const state = await unseal(V.key, text);
       if (state.revoked) return forget('Je telefoon heeft deze computer ontkoppeld. Maak een nieuwe code om opnieuw te koppelen.');
+      if (Date.now() - state.t < 15000) { V.lastBeat = Date.now(); V.cam = state; }   // verse status = telefoon is online
       store.set('dt_cache', state);
-      render(state);
+      render(state); status();
     }
   } catch (e) { /* niet voor ons / beschadigd */ }
 });
 Relay.onStatus(status);
 
+function renderStats() { $('#vstats').innerHTML = statsHTML(V.results || []); }
+
 function render(state) {
-  const key = JSON.stringify(state);
+  V.state = state;
+  const key = JSON.stringify(state.session);
   if (key === V.lastKey) return;
   V.lastKey = key;
-  $('#vstats').innerHTML = statsHTML(state.results || []);
   const s = state.session;
   if (!s || !GAMES[s.key]) {
     V.sess = null;
@@ -98,12 +111,27 @@ async function sendCmd(cmd) {
   toast(ok ? 'Verstuurd naar je telefoon' : 'Geen verbinding');
 }
 
+// meteen zelf tonen (de telefoon bevestigt een fractie later)
+function optimistic(fn) {
+  if (!V.state || !V.state.session) return;
+  const st = JSON.parse(JSON.stringify(V.state));
+  fn(st.session); st.session.done = false;
+  render(st);
+}
+
 $('#vdarts').addEventListener('click', e => {
   const b = e.target.closest('[data-fix]'); if (!b || !V.sess) return;
   const i = +b.dataset.fix, seed = V.sess.seed;
-  Picker.open(`Pijl ${+b.dataset.k + 1} aanpassen`, V.sess.hm, d => sendCmd({ type: 'fix', i, seed, d: specOf(d) }));
+  Picker.open(`Pijl ${+b.dataset.k + 1} aanpassen`, V.sess.hm, d => {
+    sendCmd({ type: 'fix', i, seed, d: specOf(d) });
+    optimistic(s => { s.darts[i] = specOf(d); });
+  });
 });
-$('#vUndo').onclick = () => V.sess && sendCmd({ type: 'undo', seed: V.sess.seed });
+$('#vUndo').onclick = () => {
+  if (!V.sess) return;
+  sendCmd({ type: 'undo', seed: V.sess.seed });
+  optimistic(s => { s.darts.pop(); });
+};
 
 // ---- koppelen met code ----
 $('#pairForm').addEventListener('submit', async e => {

@@ -14,8 +14,13 @@ function startGame(key, extra = {}) {
   Cam.resetBoard();
   show('game');
   Sync.changed();
-  // eerste keer dit spel? meteen de uitleg laten zien
-  if (!store.get('dt_seen_' + key, false)) { store.set('dt_seen_' + key, true); showRules(key); }
+  const go = () => {
+    Snd.play('start');
+    // eerste keer dit spel? meteen de uitleg laten zien
+    if (!store.get('dt_seen_' + key, false)) { store.set('dt_seen_' + key, true); showRules(key); }
+  };
+  // camera aan? eerst checken of de kalibratie nog klopt, dan pas starten
+  if (Cam.enabled) Wiz.open(go); else go();
 }
 
 function showRules(key) {
@@ -51,6 +56,7 @@ function throwDart(d, fromCam) {
   GAMES[S.key].apply(S.state, d);
   mult = GAMES[S.key].mult;
   if (navigator.vibrate) navigator.vibrate(fromCam ? [30, 40, 30] : 15);
+  if (!S.state.done) Snd.forEvent(S.state.ev);
   if (S.state.cur.length === 0) Cam.awaitClear = true;   // beurt klaar -> volgende verandering = pijlen eruit
   if (fromCam) toast('📷 ' + d.label);
   renderGame();
@@ -74,6 +80,7 @@ function finish() {
   res.push({ g: S.key, t: Date.now(), ...g.result(S.state) });
   store.set('dt_results', res);
   S.saved = true;
+  Snd.play('done');
   Sync.changed();
   $('#doneText').innerHTML = g.summary(S.state);
   $('#done').hidden = false;
@@ -164,7 +171,7 @@ const Sync = {
     Relay.onStatus(() => renderKoppel());
     Relay.on((t, s) => this.onMsg(t, s));
     this.computers.forEach(c => Relay.sub(T.cmd(c.ch)));
-    Relay.onStatus(ok => { if (ok) this.pushAll(); });
+    Relay.onStatus(ok => { if (ok) { this.sentRes = {}; this.pushAll(); } });
     Relay.start();
     setInterval(() => this.beat(), 5000);
     renderKoppel();
@@ -172,18 +179,25 @@ const Sync = {
 
   save() { store.set('dt_computers', this.computers); },
 
-  // status gewijzigd -> na korte pauze naar alle computers sturen
-  changed() { clearTimeout(this.timer); this.timer = setTimeout(() => this.pushAll(), 250); },
+  // status gewijzigd -> meteen (gebundeld) naar alle computers sturen
+  changed() { clearTimeout(this.timer); this.timer = setTimeout(() => this.pushAll(), 30); },
 
+  // spelstatus is klein en gaat direct; de scorelijst alleen als die veranderd is
+  sentRes: {},
   async pushAll() {
     if (!Relay.ok || !this.computers.length) return;
-    const snap = snapshot();
-    for (const c of this.computers) Relay.pub(T.state(c.ch), await seal(this.keys[c.ch], snap), true);
+    const snap = snapshot(), res = store.get('dt_results', []).slice(-300);
+    const rk = res.length + ':' + (res.length ? res[res.length - 1].t : 0);
+    for (const c of this.computers) {
+      const k = this.keys[c.ch];
+      Relay.pub(T.state(c.ch), await seal(k, snap), true);
+      if (this.sentRes[c.ch] !== rk) { Relay.pub(T.res(c.ch), await seal(k, res), true); this.sentRes[c.ch] = rk; }
+    }
   },
 
   async beat() {
     if (!Relay.ok) return;
-    for (const c of this.computers) Relay.pub(T.beat(c.ch), await seal(this.keys[c.ch], { t: Date.now(), cam: !!Cam.stream }));
+    for (const c of this.computers) Relay.pub(T.beat(c.ch), await seal(this.keys[c.ch], camInfo()));
   },
 
   // ---- koppelen ----
@@ -234,6 +248,7 @@ const Sync = {
     const c = this.computers.find(x => x.id === id); if (!c) return;
     if (tellComputer) Relay.pub(T.state(c.ch), await seal(this.keys[c.ch], { revoked: true }), true);
     else Relay.pub(T.state(c.ch), '', true);   // bewaarde status wissen
+    Relay.pub(T.res(c.ch), '', true);
     Relay.unsub(T.cmd(c.ch));
     this.computers = this.computers.filter(x => x.id !== id); this.save();
     delete this.keys[c.ch];
@@ -244,11 +259,11 @@ const Sync = {
 // Wat de computer te zien krijgt.
 function snapshot() {
   return {
-    results: store.get('dt_results', []).slice(-300),
     session: S ? { key: S.key, opts: S.opts, darts: S.darts, done: S.state.done } : null,
-    page: curPage, cam: !!Cam.stream, t: Date.now(),
+    page: curPage, ...camInfo(),
   };
 }
+function camInfo() { return { t: Date.now(), cam: !!Cam.stream, q: Cam.stream && Cam.cal ? Cam.q : null }; }
 
 // Opdracht van de computer uitvoeren (alleen voor het spel dat nu loopt).
 function applyCmd(c) {
@@ -352,6 +367,81 @@ function applyH(H, x, y) {
   return [(H[0] * x + H[1] * y + H[2]) / w, (H[3] * x + H[4] * y + H[5]) / w];
 }
 
+/* ---------- Hoe goed is de kalibratie? (0 – 1) ----------
+   Een dartbord heeft een vast patroon: de vakken wisselen donker/licht
+   (20 = donker) en de dubbel- en triple-ring wisselen rood/groen (20 = rood).
+   We kijken op 1000 plekken of het beeld precies dat patroon laat zien.
+   Klopt het raster niet, dan vallen de meetpunten naast de ringen -> lage score. */
+const Q_OK = 0.6, Q_BAD = 0.42;
+// meetpunten: s = enkel vak (donker/licht), r = ring (rood/groen), e = net naast een ring (geen kleur)
+const CAL_R = [[58, 's'], [135, 's'], [101, 'r'], [105, 'r'], [164, 'r'], [168, 'r'], [96, 'e'], [110, 'e'], [159, 'e'], [174, 'e']];
+function calScore(pts, fr, raw) {
+  let H; try { H = solveH(BOARD_CAL, pts); } catch (e) { return 0; }
+  if (!H || H.some(v => !isFinite(v))) return 0;
+  const sl = [], sp = [], rq = [], rp = [], satR = [], satS = [];
+  let miss = 0;
+  for (let i = 0; i < 20; i++) {
+    const dark = i % 2 === 0 ? 1 : -1;          // 20, 18, 13 … zijn donker met rode ringen
+    for (const da of [-7.5, -3, 0, 3, 7.5]) {          // ±7,5° = vlak bij de draad: verraadt draaiing
+      const a = (i * 18 + da) * Math.PI / 180, sa = Math.sin(a), ca = Math.cos(a);
+      for (const [r, kind] of CAL_R) {
+        const p = applyH(H, r * sa, r * ca), x = Math.round(p[0] * fr.s), y = Math.round(p[1] * fr.s);
+        if (x < 1 || y < 1 || x >= fr.W - 1 || y >= fr.H - 1) { miss++; continue; }
+        let R = 0, G = 0, B = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const j = ((y + dy) * fr.W + x + dx) * 4; R += fr.d[j]; G += fr.d[j + 1]; B += fr.d[j + 2];
+        }
+        R /= 9; G /= 9; B /= 9;
+        const sat = Math.max(R, G, B) - Math.min(R, G, B);
+        if (kind === 's') { sl.push(.3 * R + .59 * G + .11 * B); sp.push(-dark); satS.push(sat); }
+        else if (kind === 'e') satS.push(sat);
+        else { rq.push(R - G); rp.push(dark); satR.push(sat); }
+      }
+    }
+  }
+  const corr = (v, p) => {
+    if (v.length < 10) return 0;
+    const m = v.reduce((a, b) => a + b, 0) / v.length;
+    let num = 0, den = 0;
+    for (let k = 0; k < v.length; k++) { num += (v[k] - m) * p[k]; den += (v[k] - m) ** 2; }
+    return den > 1e-6 ? num / Math.sqrt(den * v.length) : 0;
+  };
+  const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
+  const cL = corr(sl, sp), cR = corr(rq, rp);
+  const cS = (avg(satR) - avg(satS)) / (avg(satR) + avg(satS) + 10);
+  if (cL < 0) return cL * .1;              // negatief = patroon omgekeerd (90° gedraaid getikt)
+  const keep = 1 - miss / (100 * CAL_R.length);
+  // raw = voor het uitlijnen: ook kleine verbeteringen tellen (scherper op de ringen)
+  if (raw) return (.4 * cL + .3 * Math.max(cR, 0) + .3 * cS) * keep;
+  return (.4 * cL + .3 * Math.max(cR, 0) + .3 * Math.min(1, Math.max(0, cS / .45))) * keep;
+}
+
+// Kleine stapjes met de 4 punten schuiven zolang de score beter wordt.
+function climb(pts, fr, size) {
+  let best = pts.map(p => [...p]), bs = calScore(best, fr, true), step = size / 40, loops = 0;
+  const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+  while (step >= size / 2000 && loops++ < 500) {
+    let better = false;
+    for (let k = 0; k < 4; k++) for (const [dx, dy] of dirs) {
+      const t = best.map(p => [...p]); t[k][0] += dx * step; t[k][1] += dy * step;
+      const s = calScore(t, fr, true);
+      if (s > bs + 1e-5) { bs = s; best = t; better = true; }
+    }
+    if (!better) step /= 2;
+  }
+  return best;
+}
+// Niet goed? Nog een paar keer proberen vanaf iets andere startpunten.
+function refineCal(pts, fr, size) {
+  let best = climb(pts, fr, size), bq = calScore(best, fr);
+  for (let t = 0; t < 6 && bq < .8; t++) {
+    const start = pts.map(([x, y]) => [x + (Math.random() - .5) * size / 25, y + (Math.random() - .5) * size / 25]);
+    const c = climb(start, fr, size), q = calScore(c, fr);
+    if (q > bq) { bq = q; best = c; }
+  }
+  return { pts: best, q: bq };
+}
+
 let wakeLock = null;
 async function keepAwake(on) {
   try {
@@ -374,7 +464,7 @@ const Cam = {
     this.octx = this.ov.getContext('2d');
     this.pc = document.createElement('canvas');
     this.pctx = this.pc.getContext('2d', { willReadFrequently: true });
-    if (this.cal) this.computeH();
+    if (this.cal) { this.computeH(); this.q = this.cal.q != null ? this.cal.q : null; }
 
     const toVid = e => {
       const r = this.ov.getBoundingClientRect();
@@ -384,15 +474,13 @@ const Cam = {
       return [(e.clientX - r.left - ox) / s, (e.clientY - r.top - oy) / s];
     };
     this.ov.addEventListener('pointerdown', e => {
-      if (this.wrap.parentElement.id !== 'camBig' || !this.stream) return;
+      if (!['camBig', 'camWiz'].includes(this.wrap.parentElement.id) || !this.stream) return;
       const p = toVid(e);
       if (this.calMode) {
         this.calPts.push(p);
-        if (this.calPts.length === 4) {
-          this.calMode = false; this.cal = { pts: this.calPts };
-          store.set('dt_cal', this.cal); this.computeH();
-        }
-        this.calText(); return;
+        Snd.play('dart');
+        if (this.calPts.length === 4) { this.calMode = false; Wiz.tapsDone(this.calPts); }
+        Wiz.render(); return;
       }
       if (!this.cal) return;
       let best = -1, bd = (this.ov.width / 12) ** 2;
@@ -403,7 +491,8 @@ const Cam = {
       if (this.drag < 0) return;
       this.cal.pts[this.drag] = toVid(e); this.computeH();
     });
-    const up = () => { if (this.drag >= 0) { this.drag = -1; store.set('dt_cal', this.cal); } };
+    // na slepen: score opnieuw meten (en in de wizard: bijstellen + doorgaan als het goed is)
+    const up = () => { if (this.drag >= 0) { this.drag = -1; Wiz.dragDone(); } };
     this.ov.addEventListener('pointerup', up);
     this.ov.addEventListener('pointercancel', up);
   },
@@ -426,6 +515,7 @@ const Cam = {
     this.setupProc();
     keepAwake(true);
     this.status(this.cal ? 'Klaar — gooi maar!' : 'Nog niet gekalibreerd');
+    if (this.cal && !Wiz.isOpen) setTimeout(() => { if (this.stream && this.cal) { this.q = this.score(); renderCalQ(); } }, 1200);
     const tick = () => {
       if (!this.stream) return;
       try { this.process(); } catch (e) { console.error(e); }
@@ -490,8 +580,43 @@ const Cam = {
     return g;
   },
 
+  // ---- kalibratie ----
+  frame() {   // kleurenbeeld (640 breed) om de kalibratie te meten
+    const W = 640, H = Math.round(640 * this.vh / this.vw);
+    if (!this.qc) { this.qc = document.createElement('canvas'); this.qctx = this.qc.getContext('2d', { willReadFrequently: true }); }
+    this.qc.width = W; this.qc.height = H;
+    this.qctx.drawImage(this.video, 0, 0, W, H);
+    return { W, H, d: this.qctx.getImageData(0, 0, W, H).data, s: W / this.vw };
+  },
+  score(pts = this.cal && this.cal.pts) { return pts ? calScore(pts, this.frame()) : 0; },
+
+  // getikte punten -> beste kalibratie (ook als je op de verkeerde plek begon)
+  autoCal(pts) {
+    const fr = this.frame(), rot = k => [0, 1, 2, 3].map(i => pts[(i + k) % 4]);
+    let base = pts;
+    if (calScore(rot(1), fr) > calScore(pts, fr) + .15)
+      base = [rot(1), rot(3)].sort((a, b) => a[0][1] - b[0][1])[0];   // de 20 zit bovenaan
+    return refineCal(base, fr, Math.max(this.vw, this.vh));
+  },
+
+  setCal(pts, q) {
+    this.cal = { pts, q, t: Date.now() }; this.q = q; this.lowQ = 0;
+    store.set('dt_cal', this.cal); this.computeH(); renderCalQ();
+  },
+
+  // tijdens het spel om de ±8 s: ligt het raster nog goed? Zo niet: zelf bijstellen of waarschuwen
+  checkCal() {
+    const q = this.score();
+    this.q = q; renderCalQ();
+    if (q >= Q_BAD) { this.lowQ = 0; return; }
+    if (++this.lowQ < 2) return;                 // eerst twee keer laag, dan pas ingrijpen
+    const r = this.autoCal(this.cal.pts);
+    if (r.q >= Q_OK) { this.setCal(r.pts, r.q); toast('Camera bijgesteld ✓'); return; }
+    if (this.lowQ === 2) { Snd.play('warn'); toast('Camera verschoven? Tik op Kalibratie om opnieuw te doen'); Sync.changed(); }
+  },
+
   process() {
-    if (!this.mask || this.calMode || this.drag >= 0) return;
+    if (!this.mask || this.calMode || this.drag >= 0 || Wiz.isOpen) return;
     const g = this.grab(), m = this.mask, th = this.sens;
     if (!this.ref) { this.ref = g; this.prev = g; this.still = 0; this.moving = false; return; }
     let motion = 0;
@@ -508,6 +633,7 @@ const Cam = {
       let c = 0; for (let i = 0; i < g.length; i++) if (m[i] && Math.abs(g[i] - this.ref[i]) > th) c++;
       if (c < this.maskCount * 0.01) this.ref = g;
     }
+    if (!this.moving && this.still > 0 && this.still % 70 === 0) this.checkCal();
   },
 
   analyze(g) {
@@ -579,9 +705,8 @@ const Cam = {
   status(t) { $$('.camstatus').forEach(e => e.textContent = t); },
 
   calText() {
-    $('#calText').innerHTML = this.calMode
-      ? `Tik op de buitenrand van de dubbel bij ${CAL_NAMES[this.calPts.length]} (${this.calPts.length + 1}/4)`
-      : this.cal ? 'Gekalibreerd ✓ — sleep de bolletjes om bij te stellen' : 'Nog niet gekalibreerd';
+    $('#calText').innerHTML = this.cal ? 'Sleep een rood bolletje om bij te stellen.' : 'Nog niet gekalibreerd — tik op <b>Kalibreren</b>.';
+    renderCalQ();
   },
 
   draw() {
@@ -590,7 +715,9 @@ const Cam = {
     const lw = Math.max(2, W / 450);
     const P = (x, y) => applyH(this.Hb2i, x, y);
     if (this.cal && !this.calMode) {
-      c.strokeStyle = 'rgba(215,25,33,.9)'; c.lineWidth = lw;
+      // raster kleurt mee met de kwaliteit: groen = goed, oranje = matig, rood = slecht
+      c.strokeStyle = this.q == null ? 'rgba(255,255,255,.8)' : this.q >= Q_OK ? 'rgba(47,211,107,.9)' : this.q >= Q_BAD ? 'rgba(255,170,0,.9)' : 'rgba(215,25,33,.9)';
+      c.lineWidth = lw;
       for (const r of [RINGS.bull, RINGS.obull, RINGS.tIn, RINGS.tOut, RINGS.dIn, RINGS.dOut]) {
         c.beginPath();
         for (let k = 0; k <= 72; k++) {
@@ -623,7 +750,102 @@ const Cam = {
   },
 };
 
+// kwaliteit overal tonen waar een .calq staat
+function renderCalQ() {
+  const q = Cam.q;
+  $$('.calq').forEach(el => {
+    if (q == null || !Cam.cal) { el.textContent = Cam.cal ? 'Kalibratie: meten…' : 'Niet gekalibreerd'; el.className = 'calq'; return; }
+    const p = Math.max(0, Math.round(q * 100));
+    el.textContent = `Kalibratie ${p}% · ${q >= Q_OK ? 'goed' : q >= Q_BAD ? 'matig' : 'slecht'}`;
+    el.className = 'calq ' + (q >= Q_OK ? 'good' : q >= Q_BAD ? 'mid' : 'bad');
+  });
+}
+
+/* =========================================================
+   KALIBRATIE-WIZARD — snel en altijd hetzelfde:
+   1. camera aan  2. bestaande kalibratie nog goed? -> klaar
+   3. anders zelf bijstellen  4. lukt dat niet: 4x tikken
+   Gelukt = fluitje + melding, daarna start het spel vanzelf.
+   ========================================================= */
+const Wiz = {
+  isOpen: false, cb: null, state: '',
+
+  async open(cb, forceTaps = false) {
+    this.cb = cb; this.isOpen = true; $('#calwiz').hidden = false;
+    Cam.attach('#camWiz');
+    this.set('start', 'Camera starten…');
+    if (!await Cam.start()) return this.set('fail', 'Geen camera (toestemming geweigerd?). Je kunt ook zonder camera spelen.');
+    await new Promise(r => setTimeout(r, 700));          // camera even laten scherpstellen
+    if (!this.isOpen) return;
+    if (Cam.cal && !forceTaps) {
+      const q = Cam.score();
+      if (q >= Q_OK) { Cam.setCal(Cam.cal.pts, q); return this.success(q); }
+      this.set('busy', 'Camera verschoven? Even zelf bijstellen…');
+      await new Promise(r => setTimeout(r, 50));
+      const r = Cam.autoCal(Cam.cal.pts);
+      if (r.q >= Q_OK) { Cam.setCal(r.pts, r.q); return this.success(r.q); }
+    }
+    this.taps();
+  },
+
+  taps() { Cam.calMode = true; Cam.calPts = []; this.set('tap'); },
+
+  async tapsDone(pts) {
+    this.set('busy', 'Bezig met precies uitlijnen…');
+    await new Promise(r => setTimeout(r, 50));            // scherm eerst bijwerken
+    const r = Cam.autoCal(pts);
+    Cam.setCal(r.pts, r.q);
+    if (r.q >= Q_OK) this.success(r.q);
+    else { Snd.play('warn'); this.set('bad'); }
+  },
+
+  dragDone() {
+    if (!Cam.cal) return;
+    const r = Cam.autoCal(Cam.cal.pts);
+    Cam.setCal(r.pts, r.q);
+    if (this.isOpen && r.q >= Q_OK) this.success(r.q);
+    else if (this.isOpen) this.set('bad');
+  },
+
+  success(q) {
+    Snd.play('whistle');
+    if (navigator.vibrate) navigator.vibrate([40, 60, 40]);
+    this.set('ok', `Kalibratie gelukt ✓ (${Math.round(q * 100)}%)`);
+    clearTimeout(this.t);
+    this.t = setTimeout(() => this.close(true), 1300);
+  },
+
+  close(run) {
+    if (!this.isOpen) return;
+    clearTimeout(this.t);
+    this.isOpen = false; Cam.calMode = false; $('#calwiz').hidden = true;
+    const cb = this.cb; this.cb = null;
+    Cam.resetBoard(); updateCam(); renderGame(); Sync.changed();
+    if (run && cb) cb();
+  },
+
+  set(state, text) { this.state = state; this.text = text || ''; this.render(); },
+
+  render() {
+    if (!this.isOpen) { Cam.calText(); return; }
+    const s = this.state, n = Cam.calPts.length;
+    $('#wizStep').innerHTML = s === 'tap'
+      ? `<b>${n + 1}/4</b> Tik op de <b>buitenrand van de dubbel</b> bij ${CAL_NAMES[n]}.<br><span class="empty">Niet precies? Geeft niks, de app lijnt daarna zelf uit.</span>`
+      : s === 'bad'
+        ? `Raster ligt nog niet goed. Sleep de bolletjes tot de lijnen op de draden liggen, of tik opnieuw.<br><span class="empty">Tip: meer licht en het hele bord in beeld.</span>`
+        : this.text;
+    $('#wizStep').className = 'caltext' + (s === 'ok' ? ' okbig' : '');
+    $('#wizRedo').hidden = !['bad', 'tap'].includes(s);
+    $('#wizRedo').textContent = s === 'tap' ? 'Opnieuw beginnen' : 'Opnieuw tikken';
+    $('#wizAnyway').hidden = s !== 'bad';
+    $('#wizSkip').hidden = s === 'ok';
+    $('#wizSkip').textContent = this.cb ? 'Zonder camera spelen' : 'Sluiten';
+    renderCalQ();
+  },
+};
+
 function updateCam() {
+  if (Wiz.isOpen) return;                     // wizard regelt de camera zelf
   const inGame = curPage === 'game' && Cam.enabled && Cam.cal;
   $('#camMini').hidden = $('#miniBar').hidden = !inGame;
   if (curPage === 'camera') { Cam.attach('#camBig'); Cam.start(); Cam.calText(); }
@@ -657,14 +879,21 @@ function wire() {
     $('#done').hidden = true; undo();
   };
   $('#btnCamToggle').onclick = () => {
-    if (!Cam.cal) { toast('Kalibreer eerst in de Camera-tab'); return; }
     Cam.enabled = !Cam.enabled; store.set('dt_camon', Cam.enabled); $('#camOn').checked = Cam.enabled;
-    renderGame(); updateCam();
+    renderGame();
+    if (Cam.enabled) Wiz.open(() => {}); else updateCam();     // aanzetten = eerst controleren
   };
-  $('#btnCal').onclick = () => {
-    if (!Cam.stream) { toast('Camera start nog…'); return; }
-    Cam.calMode = true; Cam.calPts = []; Cam.calText();
+  $('#btnCal').onclick = () => Wiz.open(null, true);
+  $('#btnCalMini').onclick = () => Wiz.open(null, true);
+  $('#wizRedo').onclick = () => Wiz.taps();
+  $('#wizAnyway').onclick = () => Wiz.close(true);
+  $('#wizSkip').onclick = () => {
+    if (Wiz.cb) { Cam.enabled = false; store.set('dt_camon', false); $('#camOn').checked = false; }
+    Wiz.close(true);
   };
+  const sb = $('#btnSound');
+  sb.classList.toggle('off', !Snd.on);
+  sb.onclick = () => sb.classList.toggle('off', !Snd.toggle());
   $('#btnClear').onclick = $('#btnClearMini').onclick = () => { Cam.resetBoard(); Cam.log = []; $('#camLog').textContent = ''; };
   $('#camOn').checked = Cam.enabled;
   $('#camOn').onchange = e => { Cam.enabled = e.target.checked; store.set('dt_camon', Cam.enabled); };
@@ -677,7 +906,7 @@ function wire() {
     store.set('dt_results', []); wipeArm = false; e.target.textContent = 'Alle stats wissen'; renderStats(); Sync.changed();
   };
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) Cam.stop(); else updateCam();
+    if (document.hidden) Cam.stop(); else if (Wiz.isOpen) Cam.start(); else updateCam();
   });
 }
 

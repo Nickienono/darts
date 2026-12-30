@@ -11,8 +11,25 @@ Allebei werken overal waar je internet hebt. Je hoeft niets te installeren.
 
 1. Open https://nickienono.github.io/darts/ in Chrome.
 2. Tik op **⋮ → Toevoegen aan startscherm**.
-3. Open de app via het icoontje, ga naar **Camera**, geef toestemming en kalibreer het bord.
-4. Zet je telefoon in de standaard. Met de camera aan vult de app je pijlen zelf in.
+3. Zet je telefoon in de standaard, zet **CAM** aan in een spel en geef toestemming voor de camera.
+4. Tik 4 punten op de buitenrand van de dubbel (20, 6, 3, 11). Grofweg is genoeg, de app lijnt daarna zelf precies uit.
+5. Lukt het, dan wordt het raster **groen**, hoor je een **fluitje** en start het spel vanzelf.
+
+### Wanneer is de kalibratie goed?
+De app meet zelf of de zwart/witte vakken en de rood/groene ringen precies onder het raster liggen.
+- **Groen, 60% of meer:** goed
+- **Oranje:** matig
+- **Rood:** opnieuw doen
+
+Bij elk nieuw spel controleert hij dit eerst. Klopt het nog, dan start het spel binnen ±2 seconden.
+Tijdens het spel zie je het camerabeeld met het raster. Hij controleert de kalibratie elke ±8 seconden.
+Is je telefoon een beetje verschoven, dan stelt hij zichzelf bij. Lukt dat niet, dan hoor je een waarschuwing.
+
+### Geluidjes (uit te zetten met ♪)
+- **Start:** drie piepjes
+- **Pijl gezien:** tikje · **Raak:** ping
+- **3x raak, of een beurt van 100+:** positief fluitje · **180:** fanfare
+- **Bust:** zoemer · **Spel klaar:** fanfare · **Kalibratie gelukt:** fluitje
 
 ## Koppelen met je computer
 

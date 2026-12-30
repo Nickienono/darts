@@ -87,7 +87,8 @@ const Relay = {
 const T = {
   pair: code => RELAY_PREFIX + 'pair/' + code,
   reply: (code, nonce) => RELAY_PREFIX + 'pair/' + code + '/' + nonce,
-  state: ch => RELAY_PREFIX + ch + '/s',   // versleutelde status (blijft bewaard)
+  state: ch => RELAY_PREFIX + ch + '/s',   // versleutelde spelstatus (blijft bewaard)
+  res: ch => RELAY_PREFIX + ch + '/r',     // versleutelde scorelijst (blijft bewaard)
   beat: ch => RELAY_PREFIX + ch + '/h',    // "ik ben online"
   cmd: ch => RELAY_PREFIX + ch + '/c',     // opdrachten van de computer
 };
