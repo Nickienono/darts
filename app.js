@@ -14,11 +14,13 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
 };
 
-function mkDart(n, m) {
+// z = 'i' (binnenste single, tussen bull en triple) of 'o' (buitenste single, tussen triple en double)
+function mkDart(n, m, z) {
   if (!n) return { n: 0, m: 0, score: 0, label: 'Mis', dbl: false };
   if (n === 25) { m = m >= 2 ? 2 : 1; return { n, m, score: 25 * m, label: m === 2 ? 'Bull' : '25', dbl: m === 2 }; }
-  return { n, m, score: n * m, label: (m === 3 ? 'T' : m === 2 ? 'D' : '') + n, dbl: m === 2 };
+  return { n, m, score: n * m, label: (m === 3 ? 'T' : m === 2 ? 'D' : '') + n, dbl: m === 2, z: m === 1 ? (z || '') : '' };
 }
+const mkHit = ok => ({ n: -1, m: 0, score: 0, label: ok ? '✓' : '✗', dbl: false, hit: ok });
 
 // punt op het bord (mm, y omhoog) -> score
 function boardScore(x, y) {
@@ -29,7 +31,51 @@ function boardScore(x, y) {
   const a = Math.atan2(x, y) * 180 / Math.PI;
   const n = ORDER[Math.floor(((a + 369) % 360) / 18)];
   const m = (r >= RINGS.tIn && r <= RINGS.tOut) ? 3 : (r >= RINGS.dIn ? 2 : 1);
-  return mkDart(n, m);
+  return mkDart(n, m, r < RINGS.tIn ? 'i' : 'o');
+}
+
+// ---------- vakken (voor Vak-training) ----------
+function zoneOpts(n) {
+  return n === 25
+    ? [['all', 'Bull + 25'], ['bull', 'Bull (rood)'], ['25', '25 (groen)']]
+    : [['o', 'Buiten'], ['i', 'Binnen'], ['t', 'Triple'], ['d', 'Double'], ['all', 'Heel vak']];
+}
+function zoneLabel(n, z) {
+  if (n === 25) return { all: 'Bull + 25', bull: 'Bull (rood)', '25': '25 (groen)' }[z];
+  return { o: `${n} buiten (tussen triple en double)`, i: `${n} binnen (tussen bull en triple)`,
+    t: `Triple ${n}`, d: `Double ${n}`, all: `Heel vak ${n}` }[z];
+}
+function zoneShort(n, z) {
+  if (n === 25) return z === '25' ? '25' : 'BULL';
+  return { o: `${n}`, i: `${n}`, t: `T${n}`, d: `D${n}`, all: `${n}` }[z];
+}
+function zoneRadii(n, z) {
+  if (n === 25) return z === 'bull' ? [0, RINGS.bull] : z === '25' ? [RINGS.bull, RINGS.obull] : [0, RINGS.obull];
+  return { o: [RINGS.tOut, RINGS.dIn], i: [RINGS.obull, RINGS.tIn], t: [RINGS.tIn, RINGS.tOut],
+    d: [RINGS.dIn, RINGS.dOut], all: [RINGS.obull, RINGS.dOut] }[z];
+}
+function sectorPath(r0, r1, a0, a1) {
+  const P = (r, a) => `${(r * Math.sin(a)).toFixed(1)},${(-r * Math.cos(a)).toFixed(1)}`;
+  return `M${P(r1, a0)}A${r1},${r1} 0 0 1 ${P(r1, a1)}L${P(r0, a1)}A${r0},${r0} 0 0 0 ${P(r0, a0)}Z`;
+}
+function boardSVG(n, z) {
+  const rad = d => d * Math.PI / 180;
+  let h = '';
+  ORDER.forEach((num, i) => {
+    h += `<path d="${sectorPath(RINGS.obull, RINGS.dOut, rad(i * 18 - 9), rad(i * 18 + 9))}" fill="${i % 2 ? '#1a1a1a' : '#2c2c2c'}"/>`;
+    h += `<text x="${(192 * Math.sin(rad(i * 18))).toFixed(1)}" y="${(-192 * Math.cos(rad(i * 18))).toFixed(1)}">${num}</text>`;
+  });
+  h += `<circle r="${RINGS.obull}" fill="#2c2c2c"/>`;
+  for (const r of [RINGS.bull, RINGS.obull, RINGS.tIn, RINGS.tOut, RINGS.dIn, RINGS.dOut]) h += `<circle r="${r}" fill="none" stroke="#555" stroke-width="1"/>`;
+  const [r0, r1] = zoneRadii(n, z);
+  if (n === 25) {
+    h += r0 === 0 ? `<circle r="${r1}" fill="#d71921"/>`
+      : `<path fill-rule="evenodd" fill="#d71921" d="M${r1},0A${r1},${r1} 0 1 1 ${-r1},0A${r1},${r1} 0 1 1 ${r1},0ZM${r0},0A${r0},${r0} 0 1 1 ${-r0},0A${r0},${r0} 0 1 1 ${r0},0Z"/>`;
+  } else {
+    const i = ORDER.indexOf(n);
+    h += `<path d="${sectorPath(r0, r1, rad(i * 18 - 9), rad(i * 18 + 9))}" fill="#d71921"/>`;
+  }
+  return `<svg class="mini-board" viewBox="-215 -215 430 430" aria-hidden="true">${h}</svg>`;
 }
 
 // ---------- uitgooi-tabel (berekend, niet overgetypt) ----------
@@ -75,7 +121,10 @@ function slots(cur, last) {
   const dim = !cur.length && last && last.length;
   const arr = dim ? last : cur;
   let h = '';
-  for (let i = 0; i < 3; i++) h += `<span>${arr[i] ? arr[i].label : '·'}</span>`;
+  for (let i = 0; i < 3; i++) {
+    const x = arr[i], cls = x && x.ok === true ? ' class="ok"' : x && x.ok === false ? ' class="no"' : '';
+    h += `<span${cls}>${x ? x.label : '·'}</span>`;
+  }
   return `<div class="slots${dim ? ' dim' : ''}">${h}</div>`;
 }
 const stat = (label, val) => `<div><small>${label}</small>${val}</div>`;
@@ -86,8 +135,53 @@ const stat = (label, val) => `<div><small>${label}</small>${val}</div>`;
 const BOB_T = [...Array(20)].map((_, i) => i + 1).concat(25);
 
 const GAMES = {
+  zone: {
+    name: 'Vak-training', desc: 'Kies een vak (bv. de 20 boven de triple) en train je raak-%.', mult: 1, pad: 'hm',
+    stat: { k: 'pct', label: 'raak %', hi: true, dec: 0 },
+    rules: `Kies vooraf welk stuk van het bord je wilt oefenen. Bijvoorbeeld <b>20 buiten</b>: het stuk van de 20 tussen de triple en de double.<br><br>
+      Gooi elke beurt 3 pijlen op dat stuk. Tik per pijl op <b>✓ Raak</b> of <b>✗ Mis</b>. Staat de camera aan, dan leest hij zelf of je raak was.<br><br>
+      Na 3 pijlen haal je ze uit het bord en wordt je <b>raak-%</b> bijgewerkt. Na het gekozen aantal beurten zie je je eindscore. In Stats zie je per vak hoe je vooruitgaat.`,
+    create: o => ({ n: o.n, zone: o.zone, visits: o.visits, round: 0, cur: [], last: [], hits: 0, darts: 0, vlog: [], done: false }),
+    hit(s, d) {
+      if (d.hit !== undefined) return d.hit;
+      const n = s.n, z = s.zone;
+      if (n === 25) return d.n === 25 && (z === 'all' || (z === 'bull' && d.m === 2) || (z === '25' && d.m === 1));
+      if (d.n !== n) return false;
+      return z === 'all' || (z === 't' && d.m === 3) || (z === 'd' && d.m === 2) || (d.m === 1 && d.z === z);
+    },
+    apply(s, d) {
+      const ok = this.hit(s, d);
+      s.cur.push({ label: d.label, ok });
+      if (s.cur.length === 3) {
+        const vh = s.cur.filter(x => x.ok).length;
+        s.hits += vh; s.darts += 3; s.vlog.push(vh);
+        s.last = s.cur; s.cur = []; s.round++;
+        if (s.round === s.visits) s.done = true;
+      }
+    },
+    view(s) {
+      const pct = s.darts ? fmt(s.hits / s.darts * 100) + '%' : '–';
+      const lastV = s.vlog.length ? s.vlog[s.vlog.length - 1] + '/3' : '–';
+      const hint = !s.cur.length && s.round > 0 ? 'Haal je pijlen uit het bord' : 'Gooi op het rode vak';
+      return `<div class="zonehead">${boardSVG(s.n, s.zone)}<div><div class="label">Doel</div>
+          <div class="zbig">${zoneShort(s.n, s.zone)}</div><div class="zsub">${zoneLabel(s.n, s.zone)}</div></div></div>
+        <div class="label">Raak %</div><div class="big">${pct}</div>${slots(s.cur, s.last)}
+        <div class="hint">${hint}</div>
+        <div class="stats3">${stat('Beurt', Math.min(s.round + 1, s.visits) + '/' + s.visits)}${stat('Raak', s.hits + '/' + s.darts)}${stat('Vorige', lastV)}</div>`;
+    },
+    result: s => ({ pct: s.hits / s.darts * 100, hits: s.hits, darts: s.darts, target: zoneLabel(s.n, s.zone) }),
+    summary(s) {
+      const full = s.vlog.filter(v => v === 3).length;
+      return `${zoneLabel(s.n, s.zone)}<br>${s.hits} van de ${s.darts} raak<br><b>${fmt(s.hits / s.darts * 100)}%</b>${full ? `<br>${full}x alle 3 raak` : ''}`;
+    },
+  },
+
   x01: {
     name: '501', desc: 'Double out. Train scoring en uitgooien.', mult: 1,
+    rules: `Je begint op <b>501</b> en gooit per beurt 3 pijlen. Je score gaat eraf.<br><br>
+      Je moet precies op <b>0</b> eindigen, en je laatste pijl moet een <b>dubbel</b> (of de Bull) zijn.<br><br>
+      Kom je onder 0, op 1, of op 0 zonder dubbel? Dan is het <b>BUST</b>: die beurt telt niet en je gaat terug naar je score van voor de beurt.<br><br>
+      De groene tekst laat zien hoe je kunt uitgooien. Je <b>gemiddelde</b> is het aantal punten per 3 pijlen.`,
     stat: { k: 'avg', label: '3-dart gem.', hi: true, dec: 1 },
     create: () => ({ rem: 501, visitStart: 501, cur: [], last: [], darts: 0, dblAtt: 0, done: false, msg: '' }),
     apply(s, d) {
@@ -118,6 +212,9 @@ const GAMES = {
 
   atc: {
     name: 'Around the Clock', desc: 'Raak 1 t/m 20 en dan de bull. Zo min mogelijk darts.', mult: 1,
+    rules: `Gooi op volgorde: <b>1, 2, 3 … t/m 20</b> en als laatste de <b>Bull</b>.<br><br>
+      Je mag pas naar het volgende getal als je het huidige hebt geraakt. Single, double en triple tellen allemaal. Bij de Bull telt de 25 ook.<br><br>
+      Doel: het rondje halen met <b>zo weinig mogelijk pijlen</b>.`,
     stat: { k: 'darts', label: 'darts', hi: false, dec: 0 },
     create: () => ({ target: 1, darts: 0, hits: 0, cur: [], last: [], done: false }),
     apply(s, d) {
@@ -139,6 +236,10 @@ const GAMES = {
 
   bobs: {
     name: "Bob's 27", desc: 'Dubbels D1 t/m Bull. Raak = erbij, 3x mis = eraf.', mult: 2,
+    rules: `Je begint met <b>27 punten</b>. Elke ronde gooi je 3 pijlen op één dubbel: eerst D1, dan D2, enzovoort t/m D20, en als laatste de Bull.<br><br>
+      Elke keer dat je de dubbel raakt, krijg je de waarde erbij (D5 = +10).<br><br>
+      Raak je in een ronde <b>geen enkele keer</b>, dan gaat de waarde van die dubbel eraf. Kom je op 0 of lager, dan ben je af.<br><br>
+      De Double-knop staat al voor je aan.`,
     stat: { k: 'score', label: 'score', hi: true, dec: 0 },
     create: () => ({ score: 27, round: 0, cur: [], last: [], rh: 0, hits: 0, done: false, lost: false }),
     apply(s, d) {
@@ -163,6 +264,10 @@ const GAMES = {
 
   co: {
     name: 'Uitgooi-training', desc: '10 random finishes (41–170). 3 pijlen per poging.', mult: 1,
+    rules: `Je krijgt <b>10 willekeurige finishes</b> tussen 41 en 170.<br><br>
+      Per finish heb je <b>3 pijlen</b> om precies op 0 uit te komen, met een dubbel (of de Bull) als laatste pijl.<br><br>
+      Lukt het niet, of ga je bust, dan is de poging mislukt en krijg je de volgende. De groene tekst laat zien hoe je kunt uitgooien.<br><br>
+      Doel: zoveel mogelijk van de 10 uitgooien.`,
     stat: { k: 'pct', label: '% uit', hi: true, dec: 0 },
     create(o) {
       const rnd = mulberry32(o.seed);
@@ -199,14 +304,37 @@ let S = null;         // huidige spel-sessie
 let mult = 1;         // gekozen multiplier
 let curPage = 'home';
 
-function startGame(key) {
-  S = { key, opts: { seed: (Date.now() % 2147483647) | 0 }, darts: [], saved: false };
+function startGame(key, extra = {}) {
+  S = { key, opts: { ...extra, seed: (Date.now() % 2147483647) | 0 }, darts: [], saved: false };
   S.state = GAMES[key].create(S.opts);
   mult = GAMES[key].mult;
   $('#gtitle').textContent = GAMES[key].name;
   Cam.resetBoard();
   show('game');
+  // eerste keer dit spel? meteen de uitleg laten zien
+  if (!store.get('dt_seen_' + key, false)) { store.set('dt_seen_' + key, true); showRules(key); }
 }
+
+function showRules(key) {
+  $('#rulesTitle').textContent = GAMES[key].name;
+  $('#rulesText').innerHTML = GAMES[key].rules;
+  $('#rules').hidden = false;
+}
+
+// ---------- keuzemenu Vak-training ----------
+let setupSel = store.get('dt_zone', { n: 20, zone: 'o', visits: 10 });
+function renderSetup() {
+  const s = setupSel;
+  if (!zoneOpts(s.n).some(z => z[0] === s.zone)) s.zone = zoneOpts(s.n)[0][0];
+  $('#setupNums').innerHTML = [...Array(20)].map((_, i) => i + 1).concat(25)
+    .map(n => `<button data-sn="${n}" class="${n === s.n ? 'on' : ''}">${n === 25 ? 'Bull' : n}</button>`).join('');
+  $('#setupZones').innerHTML = zoneOpts(s.n)
+    .map(([k, l]) => `<button data-sz="${k}" class="${k === s.zone ? 'on' : ''}">${l}</button>`).join('');
+  $('#setupVisits').innerHTML = [5, 10, 20]
+    .map(v => `<button data-sv="${v}" class="${v === s.visits ? 'on' : ''}">${v} beurten</button>`).join('');
+  $('#setupBoard').innerHTML = boardSVG(s.n, s.zone) + `<div class="zlabel">${zoneLabel(s.n, s.zone)}</div>`;
+}
+function openSetup() { renderSetup(); $('#setup').hidden = false; }
 
 function rebuild() {
   const g = GAMES[S.key];
@@ -248,6 +376,8 @@ function finish() {
 function renderGame() {
   if (!S) return;
   $('#gview').innerHTML = GAMES[S.key].view(S.state);
+  const hm = GAMES[S.key].pad === 'hm';
+  $('#pad').hidden = hm; $('#padHM').hidden = !hm;
   $$('.mult button').forEach(b => b.classList.toggle('on', +b.dataset.m === mult));
   $('#btnCamToggle').classList.toggle('on', Cam.enabled);
 }
@@ -268,6 +398,11 @@ function buildPad() {
       const n = +b.dataset.n;
       return throwDart(n === 25 ? mkDart(25, 1) : mkDart(n, mult));
     }
+  });
+  $('#padHM').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.undo) return undo();
+    if (b.dataset.hit) throwDart(mkHit(b.dataset.hit === '1'));
   });
 }
 
@@ -315,9 +450,16 @@ function renderStats() {
     const last10 = vals.slice(-10), avg10 = last10.reduce((a, b) => a + b, 0) / last10.length;
     let extra = '';
     if (k === 'x01') { const c = rs.slice(-10).map(r => r.co); extra = stat('Uitgooi%', fmt(c.reduce((a, b) => a + b, 0) / c.length)); }
+    let zlist = '';
+    if (k === 'zone') {
+      // per vak: totaal raak-% over alle sessies
+      const by = {};
+      for (const r of rs) { const t = by[r.target] || (by[r.target] = { h: 0, d: 0, n: 0 }); t.h += r.hits; t.d += r.darts; t.n++; }
+      zlist = `<div class="zlist">${Object.entries(by).map(([t, v]) => `${t}: <b>${fmt(v.h / v.d * 100)}%</b> (${v.n}x)`).join('<br>')}</div>`;
+    }
     return `<div class="scard"><div class="top"><h2>${g.name}</h2><span class="empty">${vals.length}x</span></div>
       <div class="nums3">${stat('Best ' + st.label, fmt(bestOf(k), st.dec))}${stat('Gem. laatste 10', fmt(avg10, st.dec))}${extra}</div>
-      ${spark(vals.slice(-30))}</div>`;
+      ${spark(vals.slice(-30))}${zlist}</div>`;
   }).join('');
 }
 
@@ -650,9 +792,23 @@ function updateCam() {
 // ---------- events ----------
 function wire() {
   $('#nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) show(b.dataset.page); });
-  $('#gameList').addEventListener('click', e => { const b = e.target.closest('[data-game]'); if (b) startGame(b.dataset.game); });
+  $('#gameList').addEventListener('click', e => {
+    const b = e.target.closest('[data-game]'); if (!b) return;
+    if (b.dataset.game === 'zone') openSetup(); else startGame(b.dataset.game);
+  });
+  $('#setup').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.sn) setupSel.n = +b.dataset.sn;
+    if (b.dataset.sz) setupSel.zone = b.dataset.sz;
+    if (b.dataset.sv) setupSel.visits = +b.dataset.sv;
+    renderSetup();
+  });
+  $('#btnSetupGo').onclick = () => { store.set('dt_zone', setupSel); $('#setup').hidden = true; startGame('zone', { ...setupSel }); };
+  $('#btnSetupCancel').onclick = () => $('#setup').hidden = true;
+  $('#btnRules').onclick = () => S && showRules(S.key);
+  $('#btnRulesOk').onclick = () => $('#rules').hidden = true;
   $('#btnBack').onclick = () => show('home');
-  $('#btnAgain').onclick = () => startGame(S.key);
+  $('#btnAgain').onclick = () => startGame(S.key, S.opts);
   $('#btnMenu').onclick = () => show('home');
   $('#btnDoneUndo').onclick = () => {
     if (S.saved) { const r = store.get('dt_results', []); r.pop(); store.set('dt_results', r); S.saved = false; }

@@ -24,7 +24,10 @@
   <header class="ghead">
     <button id="btnBack" class="ghost">‹ Menu</button>
     <h2 id="gtitle"></h2>
-    <button id="btnCamToggle" class="ghost">CAM</button>
+    <div class="hbtns">
+      <button id="btnRules" class="ghost">?</button>
+      <button id="btnCamToggle" class="ghost">CAM</button>
+    </div>
   </header>
   <div id="camMini" class="camholder mini" hidden></div>
   <div id="miniBar" class="minibar" hidden>
@@ -45,6 +48,11 @@
       <button data-miss="1">Mis</button>
       <button data-undo="1" class="undo">↶</button>
     </div>
+  </div>
+  <div id="padHM" hidden>
+    <button data-hit="1" class="hit">✓ Raak</button>
+    <button data-hit="0" class="miss">✗ Mis</button>
+    <button data-undo="1" class="undo">↶</button>
   </div>
 </section>
 
@@ -99,6 +107,30 @@
     <button id="btnAgain">Opnieuw</button>
     <button id="btnMenu" class="ghost">Menu</button>
     <button id="btnDoneUndo" class="ghost small">↶ Laatste pijl terug</button>
+  </div>
+</div>
+
+<div id="setup" class="modal" hidden>
+  <div class="card setup">
+    <h2>VAK-TRAINING</h2>
+    <p class="rules small">Kies op welk deel van het bord je wilt oefenen. Het rode stuk is je doel.</p>
+    <div id="setupBoard"></div>
+    <div class="label">Vak</div>
+    <div class="snums" id="setupNums"></div>
+    <div class="label">Deel van het vak</div>
+    <div class="zones" id="setupZones"></div>
+    <div class="label">Aantal beurten (3 pijlen per beurt)</div>
+    <div class="zones" id="setupVisits"></div>
+    <button id="btnSetupGo">Start</button>
+    <button id="btnSetupCancel" class="ghost">Annuleren</button>
+  </div>
+</div>
+
+<div id="rules" class="modal" hidden>
+  <div class="card">
+    <h2 id="rulesTitle"></h2>
+    <p id="rulesText" class="rules"></p>
+    <button id="btnRulesOk">Begrepen</button>
   </div>
 </div>
 
