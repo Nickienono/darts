@@ -550,7 +550,7 @@ function findBoardEllipse(fr) {
   for (let it = 0; it < 250; it++) {
     const s = []; while (s.length < 5) { const p = edge[(Math.random() * edge.length) | 0]; if (!s.includes(p)) s.push(p); }
     const c = fitConic(s), e = c && conicToEllipse(c);
-    if (!e || Math.min(e.a1, e.a2) / Math.max(e.a1, e.a2) < .4 || Math.max(e.a1, e.a2) * 50 > rMax * 1.4 || Math.hypot(e.x0, e.y0) * 50 > rMax * .5) continue;
+    if (!e || Math.min(e.a1, e.a2) / Math.max(e.a1, e.a2) < .25 || Math.max(e.a1, e.a2) * 50 > rMax * 1.4 || Math.hypot(e.x0, e.y0) * 50 > rMax * .5) continue;
     const inl = edge.filter(p => conicErr(c, p[0], p[1]) < tol);
     if (inl.length > bestIn.length) { bestIn = inl; best = c; }
   }
@@ -558,7 +558,35 @@ function findBoardEllipse(fr) {
   const c = fitConic(bestIn), el = c && conicToEllipse(c);
   if (!el) return null;
   const k = 50 * st / fr.s;                            // terug naar videopixels (zoals de kalibratiepunten)
-  return { x0: (el.x0 + cx / 50) * k, y0: (el.y0 + cy / 50) * k, e1: el.e1, e2: el.e2, a1: el.a1 * k, a2: el.a2 * k, fit: bestIn.length / edge.length };
+  const E = { x0: (el.x0 + cx / 50) * k, y0: (el.y0 + cy / 50) * k, e1: el.e1, e2: el.e2, a1: el.a1 * k, a2: el.a2 * k, fit: bestIn.length / edge.length };
+  // bull zoeken: binnen de triple-ring is alleen de bull rood/groen. Bij schuin kijken ligt hij NIET in het midden van de ovaal.
+  let su = 0, sv = 0, sn = 0;
+  for (let i = 0; i < m.length; i++) if (m[i]) {
+    const [u, v] = toUnit(E, (i % w) * st / fr.s, ((i / w) | 0) * st / fr.s);
+    if (u * u + v * v < .35 * .35) { su += u; sv += v; sn++; }
+  }
+  if (sn >= 4) E.bull = [su / sn, sv / sn];
+  return E;
+}
+// ellips <-> eenheidscirkel
+const toUnit = (E, x, y) => { const dx = x - E.x0, dy = y - E.y0; return [(dx * E.e1[0] + dy * E.e1[1]) / E.a1, (dx * E.e2[0] + dy * E.e2[1]) / E.a2]; };
+const fromUnit = (E, u, v) => [E.x0 + E.a1 * u * E.e1[0] + E.a2 * v * E.e2[0], E.y0 + E.a1 * u * E.e1[1] + E.a2 * v * E.e2[1]];
+// lijn door c in richting d snijden met de eenheidscirkel
+function chord(c, d) {
+  const b = c[0] * d[0] + c[1] * d[1], cc = c[0] * c[0] + c[1] * c[1] - 1, D = Math.sqrt(Math.max(0, b * b - cc));
+  return [[c[0] + d[0] * (-b + D), c[1] + d[1] * (-b + D)], [c[0] + d[0] * (-b - D), c[1] + d[1] * (-b - D)]];
+}
+// Exacte perspectief-truc: koorden door de bull = beelden van middellijnen. Twee middellijnen staan loodrecht
+// als hun beeldlijnen "geconjugeerd" zijn: de pool van de ene lijn ligt op de andere.
+function candFromBull(E, t) {
+  const c = E.bull, [A, A2] = chord(c, [Math.cos(t), Math.sin(t)]);
+  const l = [A[1] - A2[1], A2[0] - A[0], A[0] * A2[1] - A2[0] * A[1]];   // lijn door A en A2
+  const P = [l[0], l[1], -l[2]];                                         // pool t.o.v. eenheidscirkel
+  let d = Math.abs(P[2]) < 1e-9 ? [P[0], P[1]] : [P[0] / P[2] - c[0], P[1] / P[2] - c[1]];
+  const dn = Math.hypot(d[0], d[1]) || 1; d = [d[0] / dn, d[1] / dn];
+  const [B, B2] = chord(c, d), pts = [A, B, A2, B2].map(p => fromUnit(E, p[0], p[1]));
+  const cr = (pts[1][0] - pts[0][0]) * (pts[2][1] - pts[1][1]) - (pts[1][1] - pts[0][1]) * (pts[2][0] - pts[1][0]);
+  return cr > 0 ? pts : [pts[0], pts[3], pts[2], pts[1]];               // 20 → 6 → 3 → 11 met de klok mee
 }
 
 function autoDetect(fr, size) {
@@ -569,10 +597,11 @@ function autoDetect(fr, size) {
   // richting zo kiezen dat 20 → 6 → 3 → 11 met de klok mee gaat op het scherm
   const p0 = P(0), p1 = P(Math.PI / 2), p2 = P(Math.PI);
   const dir = ((p1[0] - p0[0]) * (p2[1] - p1[1]) - (p1[1] - p0[1]) * (p2[0] - p1[0])) > 0 ? 1 : -1;
-  const cand = psi => [0, 1, 2, 3].map(k => P(psi + dir * k * Math.PI / 2));
+  const cand = el.bull ? (psi => candFromBull(el, psi)) : (psi => [0, 1, 2, 3].map(k => P(psi + dir * k * Math.PI / 2)));
   // draaiing: patroon herhaalt elke 36°, dus 0–36° fijn zoeken
-  const tries = [];
-  for (let deg = 0; deg < 36; deg += 1.5) tries.push({ psi: deg * Math.PI / 180, s: calScore(cand(deg * Math.PI / 180), fr) });
+  const tries = [], flat = Math.min(el.a1, el.a2) / Math.max(el.a1, el.a2);
+  // met bull: koordrichting 0–180° (perspectief maakt hoeken ongelijk); de juiste 20 kiezen we na het uitlijnen
+  for (let deg = 0; deg < (el.bull ? 180 : 36); deg += el.bull ? 2 : 1.5) tries.push({ psi: deg * Math.PI / 180, s: calScore(cand(deg * Math.PI / 180), fr) });
   tries.sort((a, b) => b.s - a.s);
   // van de 10 mogelijke draaiingen: de 20 het meest bovenaan
   const upright = psi => {
@@ -589,18 +618,26 @@ function autoDetect(fr, size) {
   for (const t of tries) {
     if (used.some(u => Math.abs(u - t.psi) < .1)) continue;
     used.push(t.psi);
-    const r = refineCal(upright(t.psi), fr, size);
+    const r = refineCal(el.bull ? cand(t.psi) : upright(t.psi), fr, size);
     if (r.q > best.q) best = r;
-    if (best.q >= .8 || used.length >= 3) break;
+    if (best.q >= .8 || used.length >= (flat < .6 ? 6 : 3)) break;   // heel schuin: meer startposities
   }
   // na het uitlijnen nog eens checken welke kant de 20 is
+  // De 20 = het vak dat recht boven het midden ligt. Zwaartekracht van de telefoon gebruiken als die er is
+  // (telefoon scheef in de houder), anders gewoon "boven in beeld".
   if (best.pts) {
-    const c = best.pts, mid = applyH(solveH(BOARD_CAL, c), 0, 0);
+    const c = best.pts, H = solveH(BOARD_CAL, c), mid = applyH(H, 0, 0), up = upDir();
     const rots = [...Array(10)].map((_, k) => rotateBy(c, k));
-    best.pts = rots.reduce((a, b) => Math.abs(Math.atan2(b[0][0] - mid[0], -(b[0][1] - mid[1]))) < Math.abs(Math.atan2(a[0][0] - mid[0], -(a[0][1] - mid[1]))) ? b : a);
+    // hoek van het 20-punt t.o.v. "omhoog", gemeten op het bord zelf (niet scheefgetrokken door de hoek)
+    const Hi = solveH(c, BOARD_CAL), u = applyH(Hi, mid[0] + up[0] * 40, mid[1] + up[1] * 40), ua = Math.atan2(u[0], u[1]);
+    const off = p => { const b = applyH(Hi, p[0], p[1]); let d = Math.atan2(b[0], b[1]) - ua; d = Math.atan2(Math.sin(d), Math.cos(d)); return Math.abs(d); };
+    best.pts = rots.reduce((a, b) => off(b[0]) < off(a[0]) ? b : a);
   }
   return { ...best, el, why: best.q >= Q_OK ? '' : 'bord gevonden, uitlijnen lukt niet goed' };
 }
+
+// "omhoog" in het camerabeeld (telefoon staat rechtop in de houder)
+function upDir() { return window.UP_OVERRIDE || [0, -1]; }
 
 // kalibratie k × 36° draaien (patroon blijft kloppen, alleen de nummers schuiven)
 function rotateBy(pts, k) {
@@ -725,7 +762,7 @@ const Cam = {
     const vw = this.video.videoWidth, vh = this.video.videoHeight;
     this.vw = vw; this.vh = vh;
     this.ov.width = vw; this.ov.height = vh;
-    this.wrap.style.aspectRatio = vw + '/' + vh;
+    this.wrap.style.setProperty('--ar', (vw / vh).toFixed(4));
     this.PW = 320; this.PH = Math.round(320 * vh / vw);
     this.pc.width = this.PW; this.pc.height = this.PH;
     this.buildMask();
@@ -977,14 +1014,24 @@ const Wiz = {
       const r = Cam.autoCal(Cam.cal.pts);
       if (r.q >= Q_OK) { Cam.setCal(r.pts, r.q); return this.success(r.q); }
     }
-    // automatisch het bord zoeken (een paar frames proberen)
-    this.set('busy', 'Dartbord zoeken…');
-    for (let i = 0; i < 3 && this.isOpen; i++) {
-      await new Promise(r => setTimeout(r, i ? 250 : 50));
+    // automatisch het bord zoeken: blijft proberen (± 30 s), jij hoeft alleen de telefoon goed te zetten
+    const id = this.run = (this.run || 0) + 1, t0 = Date.now();
+    let best = { q: 0 };
+    this.set('search');
+    while (this.isOpen && this.run === id && this.state === 'search' && Date.now() - t0 < 30000) {
+      await new Promise(r => setTimeout(r, 120));
+      if (!this.isOpen || this.run !== id || this.state !== 'search') return;
       const r = Cam.findBoard();
+      if (r.q > best.q) best = r;
+      this.hint = !r.el ? 'Geen bord in beeld — zet het <b>hele bord</b> in beeld' : r.q >= Q_BAD ? 'Bijna… telefoon stil houden' : 'Bord gezien, uitlijnen… (meer licht helpt)';
+      if (r.pts && r.q >= Q_BAD) { Cam.cal = { pts: r.pts, q: r.q }; Cam.q = r.q; Cam.computeH(); }   // laat zien wat hij ziet
+      this.render();
       if (r.q >= Q_OK) { Cam.setCal(r.pts, r.q); return this.success(r.q, true); }
     }
-    if (this.isOpen) this.taps(true);
+    if (this.isOpen && this.run === id && this.state === 'search') {
+      if (best.q >= Q_BAD) { Cam.setCal(best.pts, best.q); Snd.play('warn'); return this.set('bad'); }
+      this.taps(true);
+    }
   },
 
   taps(notFound) { clearTimeout(this.t); Cam.calMode = true; Cam.calPts = []; this.notFound = !!notFound; this.set('tap'); },
@@ -1041,13 +1088,15 @@ const Wiz = {
     $('#wizStep').innerHTML = s === 'tap'
       ? `${this.notFound && !n ? '<span class="empty">Niet automatisch gevonden — tik het zelf aan.</span><br>' : ''}<b>${n + 1}/4</b> Tik op de <b>buitenrand van de dubbel</b> bij ${CAL_NAMES[n]}.<br><span class="empty">Niet precies? Geeft niks, de app lijnt daarna zelf uit.</span>`
       : s === 'tap20' ? 'Tik op de <b>20</b> in het beeld.'
+      : s === 'search' ? `<b>Dartbord zoeken…</b><br><span class="empty">${this.hint || 'Zet je telefoon neer, hele bord in beeld. Schuin mag.'}</span>`
       : s === 'ok' && this.auto ? `${this.text}<br><span class="empty">Staat de 20 niet bij de 20? Tik op de knop hieronder.</span>`
       : s === 'bad'
         ? `Raster ligt nog niet goed. Sleep de bolletjes tot de lijnen op de draden liggen, of tik opnieuw.<br><span class="empty">Tip: meer licht en het hele bord in beeld.</span>`
         : this.text;
     $('#wizStep').className = 'caltext' + (s === 'ok' ? ' okbig' : '');
-    $('#wizRedo').hidden = !['bad', 'tap'].includes(s) && !(s === 'ok' && this.auto);
-    $('#wizRedo').textContent = s === 'tap' ? 'Opnieuw beginnen' : s === 'ok' ? 'Zelf tikken' : 'Opnieuw tikken';
+    $('#wizRedo').hidden = !['bad', 'tap', 'search'].includes(s) && !(s === 'ok' && this.auto);
+    $('#wizRedo').textContent = s === 'tap' ? 'Opnieuw beginnen' : s === 'ok' || s === 'search' ? 'Zelf tikken' : 'Opnieuw tikken';
+    $('#wizAuto').hidden = !['bad', 'tap'].includes(s);
     $('#wizAnyway').hidden = s !== 'bad';
     $('#wizSkip').hidden = s === 'ok';
     $('#wiz20').hidden = !(s === 'ok' && this.auto);
@@ -1058,9 +1107,15 @@ const Wiz = {
 
 function updateCam() {
   if (Wiz.isOpen) return;                     // wizard regelt de camera zelf
+  if (curPage !== 'camera') updateCam.page = curPage;
   const inGame = curPage === 'game' && Cam.enabled && Cam.cal;
   $('#camMini').hidden = $('#miniBar').hidden = !inGame;
-  if (curPage === 'camera') { Cam.attach('#camBig'); Cam.start(); Cam.calText(); }
+  if (curPage === 'camera') {
+    Cam.attach('#camBig'); Cam.calText();
+    // nog niet (goed) gekalibreerd? dan meteen vanzelf het bord zoeken, 1x per bezoek
+    if (updateCam.page !== 'camera' && (!Cam.cal || (Cam.q != null && Cam.q < Q_OK))) { updateCam.page = 'camera'; return Wiz.open(null, true); }
+    Cam.start();
+  }
   else if (inGame) { Cam.attach('#camMini'); Cam.start(); }
   else Cam.stop();
 }
@@ -1099,6 +1154,7 @@ function wire() {
   $('#btnCalMini').onclick = () => Wiz.open(null, true);
   $('#wizRedo').onclick = () => Wiz.taps();
   $('#wiz20').onclick = () => Wiz.fix20();
+  $('#wizAuto').onclick = () => { const cb = Wiz.cb; Cam.calMode = false; Wiz.isOpen = false; Wiz.open(cb, true); };
   $('#wizAnyway').onclick = () => Wiz.close(true);
   $('#wizSkip').onclick = () => {
     if (Wiz.cb) { Cam.enabled = false; store.set('dt_camon', false); $('#camOn').checked = false; }

@@ -112,7 +112,8 @@ button.danger { color: var(--red); border-color: #4a1214; width: 100%; margin-to
 .calcard { max-width: 640px; }
 .calcard .calq { display: inline-block; margin: 10px 0 0; }
 #camWiz #overlay { touch-action: none; }
-#camWiz #camwrap { max-height: 55vh; }
+#camWiz #camwrap { --mh: 42dvh; }
+.calcard { max-height: 94dvh; overflow: auto; }
 .caltext.okbig { color: var(--green); font-size: 1.25rem; font-weight: 700; }
 #btnSound.off { text-decoration: line-through; opacity: .5; }
 .kprow { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
@@ -121,11 +122,12 @@ button:disabled { opacity: .4; }
 
 /* camera */
 .camholder { position: relative; width: 100%; }
-#camwrap { position: relative; width: 100%; aspect-ratio: 16/9; background: #0b0b0b; border-radius: 14px; overflow: hidden; }
+/* beeld nooit hoger dan ~40% van het scherm, zodat knoppen en balkjes zichtbaar blijven */
+#camwrap { --ar: 1.778; --mh: 40dvh; position: relative; width: min(100%, calc(var(--mh) * var(--ar))); margin: 0 auto; aspect-ratio: var(--ar); background: #0b0b0b; border-radius: 14px; overflow: hidden; }
 #camwrap video, #camwrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 #camBig #overlay { touch-action: none; }
 .camholder.mini { display: flex; justify-content: center; }
-.camholder.mini #camwrap { height: 20vh; width: auto; }
+.camholder.mini #camwrap { --mh: 20dvh; }
 .minibar { display: flex; justify-content: space-between; align-items: center; padding: 4px 0; font-size: .85rem; }
 .camstatus { font-family: var(--mono); color: var(--green); }
 .big-status { margin: 10px 0 4px; }

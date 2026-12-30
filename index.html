@@ -68,14 +68,14 @@
 <!-- CAMERA -->
 <section id="camera" class="page" hidden>
   <h1>CAMERA</h1>
+  <div class="calq big"></div>
+  <div class="camstatus big-status">Camera uit</div>
   <div id="camBig" class="camholder">
     <div id="camwrap">
       <video id="video" playsinline muted autoplay></video>
       <canvas id="overlay"></canvas>
     </div>
   </div>
-  <div class="camstatus big-status">Camera uit</div>
-  <div class="calq big"></div>
   <p id="calText" class="caltext"></p>
   <div class="btnrow">
     <button id="btnCal">Kalibreren</button>
@@ -87,7 +87,7 @@
   <details class="help">
     <summary>Zo zet je het op</summary>
     <ol>
-      <li>Zet je telefoon <b>vast</b> in de houder, schuin onder of naast het bord (± 40–70 cm), zodat het hele bord in beeld is. Nooit voor de werplijn!</li>
+      <li>Zet je telefoon <b>vast en rechtop</b> in de houder, schuin onder of naast het bord (± 40–70 cm), zodat het hele bord in beeld is. Schuin tot ± 60° gaat prima. Nooit voor de werplijn!</li>
       <li>Zet de lamp aan. Gelijkmatig licht = betere detectie.</li>
       <li>Tik op <b>Kalibreren</b>: de app <b>zoekt het dartbord zelf</b> (aan de rood/groene ringen) en lijnt het raster uit. Staat de 20 verkeerd? Tik op "De 20 zit ergens anders" en dan op de 20. Niet gevonden? Tik dan de 4 punten op de buitenrand van de dubbel (20, 6, 3, 11), grofweg is genoeg.</li>
       <li><b>Wanneer is het goed?</b> De app meet zelf of de zwart/witte vakken en de rood/groene ringen onder het raster liggen. <b>Groen raster + 60% of meer = goed</b>. Je hoort dan een fluitje. Oranje = matig, rood = opnieuw doen.</li>
@@ -153,6 +153,7 @@
     <div class="calq"></div>
     <p id="wizStep" class="caltext"></p>
     <div class="btnrow">
+      <button id="wizAuto" hidden>Opnieuw zoeken</button>
       <button id="wizRedo" class="ghost" hidden>Opnieuw tikken</button>
       <button id="wizAnyway" hidden>Toch starten</button>
       <button id="wiz20" class="ghost" hidden>De 20 zit ergens anders</button>
