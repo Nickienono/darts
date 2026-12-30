@@ -91,4 +91,5 @@ const T = {
   res: ch => RELAY_PREFIX + ch + '/r',     // versleutelde scorelijst (blijft bewaard)
   beat: ch => RELAY_PREFIX + ch + '/h',    // "ik ben online"
   cmd: ch => RELAY_PREFIX + ch + '/c',     // opdrachten van de computer
+  cam: ch => RELAY_PREFIX + ch + '/v',     // camerabeeld (alleen als de computer erom vraagt)
 };

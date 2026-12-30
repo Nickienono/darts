@@ -30,6 +30,10 @@
   .vactions { display: flex; gap: 8px; margin-top: 10px; }
   .vactions button { flex: 1; }
   .vsec h2 { margin: 18px 0 6px; }
+  .vcam { margin-top: 18px; }
+  .vcamhead { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .scard .vcamhead button { width: auto; margin: 0; }
+  #vCamImg { width: 100%; max-width: 720px; display: block; margin: 10px auto; border-radius: 12px; background: #0b0b0b; min-height: 120px; }
 </style>
 </head>
 <body class="viewer">
@@ -63,6 +67,14 @@
       <div class="vdarts" id="vdarts"></div>
       <div class="vactions"><button id="vUndo" class="ghost">↶ Laatste pijl terug</button></div>
       <p class="empty">Fout gelezen? Klik op <b>Wijzig</b>. Je telefoon past het meteen aan.</p>
+    </div>
+  </div>
+  <div class="scard vcam">
+    <div class="vcamhead"><h2>Camera live</h2><button id="vCamBtn" class="ghost">Toon camerabeeld</button></div>
+    <div id="vCamBody" hidden>
+      <img id="vCamImg" alt="Camerabeeld van je telefoon">
+      <p id="vCamInfo" class="mono"></p>
+      <p class="empty">Het raster op het beeld moet precies op de draden van je bord liggen. Groen = goed.</p>
     </div>
   </div>
   <div class="vsec">

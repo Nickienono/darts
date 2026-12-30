@@ -174,6 +174,7 @@ const Sync = {
     Relay.onStatus(ok => { if (ok) { this.sentRes = {}; this.pushAll(); } });
     Relay.start();
     setInterval(() => this.beat(), 5000);
+    setInterval(() => this.sendPeek(), 1000);
     renderKoppel();
   },
 
@@ -193,6 +194,27 @@ const Sync = {
       Relay.pub(T.state(c.ch), await seal(k, snap), true);
       if (this.sentRes[c.ch] !== rk) { Relay.pub(T.res(c.ch), await seal(k, res), true); this.sentRes[c.ch] = rk; }
     }
+  },
+
+  // camerabeeld (met raster) naar computers die erom vroegen — klein JPEG, ±1x per seconde
+  peek: {},
+  async sendPeek() {
+    const now = Date.now(), list = this.computers.filter(c => this.peek[c.ch] > now);
+    if (!Relay.ok || !list.length) return;
+    let img = null;
+    if (Cam.stream && Cam.vw) {
+      if (Cam.cal && !Cam.calMode && Cam.drag < 0) { Cam.q = Cam.score(); renderCalQ(); }   // live meten
+      Cam.draw();
+      const W = 560, H = Math.round(560 * Cam.vh / Cam.vw);
+      const c = this.peekCv || (this.peekCv = document.createElement('canvas'));
+      c.width = W; c.height = H;
+      const x = c.getContext('2d');
+      x.drawImage(Cam.video, 0, 0, W, H); x.drawImage(Cam.ov, 0, 0, W, H);
+      img = c.toDataURL('image/jpeg', .6);
+    }
+    const msg = { img, t: now, q: Cam.cal ? Cam.q : null, d: calScore.last || null, cal: !!Cam.cal,
+      page: curPage, wiz: Wiz.isOpen ? Wiz.state : '', status: ($('.camstatus') || {}).textContent || '' };
+    for (const c of list) Relay.pub(T.cam(c.ch), await seal(this.keys[c.ch], msg));
   },
 
   async beat() {
@@ -240,6 +262,7 @@ const Sync = {
       if (!cmd || Math.abs(Date.now() - cmd.ts) > 120e3 || this.seenCmd.has(cmd.n)) return;
       this.seenCmd.add(cmd.n);
       if (cmd.type === 'bye') return this.remove(comp.id, false);
+      if (cmd.type === 'peek') { this.peek[comp.ch] = Date.now() + 15000; this.sendPeek(); return; }
       applyCmd(cmd);
     } catch (e) {}
   },
@@ -409,8 +432,9 @@ function calScore(pts, fr, raw) {
   const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
   const cL = corr(sl, sp), cR = corr(rq, rp);
   const cS = (avg(satR) - avg(satS)) / (avg(satR) + avg(satS) + 10);
-  if (cL < 0) return cL * .1;              // negatief = patroon omgekeerd (90° gedraaid getikt)
   const keep = 1 - miss / (100 * CAL_R.length);
+  if (!raw) calScore.last = { vakken: +cL.toFixed(2), ringen: +cR.toFixed(2), kleur: +cS.toFixed(2), inBeeld: +keep.toFixed(2) };
+  if (cL < 0) return cL * .1;              // negatief = patroon omgekeerd (90° gedraaid getikt)
   // raw = voor het uitlijnen: ook kleine verbeteringen tellen (scherper op de ringen)
   if (raw) return (.4 * cL + .3 * Math.max(cR, 0) + .3 * cS) * keep;
   return (.4 * cL + .3 * Math.max(cR, 0) + .3 * Math.min(1, Math.max(0, cS / .45))) * keep;

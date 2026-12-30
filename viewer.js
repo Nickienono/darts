@@ -27,6 +27,7 @@ async function activate() {
   Relay.sub(T.state(V.link.ch));
   Relay.sub(T.res(V.link.ch));
   Relay.sub(T.beat(V.link.ch));
+  Relay.sub(T.cam(V.link.ch));
   // laatst bekende stand tonen tot er verse data is
   V.results = store.get('dt_cache_res', []);
   renderStats();
@@ -35,7 +36,7 @@ async function activate() {
 }
 
 function forget(msg) {
-  if (V.link) { Relay.unsub(T.state(V.link.ch)); Relay.unsub(T.res(V.link.ch)); Relay.unsub(T.beat(V.link.ch)); }
+  if (V.link) { [T.state, T.res, T.beat, T.cam].forEach(f => Relay.unsub(f(V.link.ch))); }
   V.link = null; V.key = null; store.set('dt_link', null); store.set('dt_cache', null); store.set('dt_cache_res', []); V.lastKey = '';
   showMode(); $('#pairMsg').textContent = msg || '';
 }
@@ -105,10 +106,10 @@ function dartFromSpec2(raw) {
   return d;
 }
 
-async function sendCmd(cmd) {
+async function sendCmd(cmd, quiet) {
   if (!V.link) return;
   const ok = Relay.pub(T.cmd(V.link.ch), await seal(V.key, { ...cmd, ts: Date.now(), n: rid(8) }));
-  toast(ok ? 'Verstuurd naar je telefoon' : 'Geen verbinding');
+  if (!quiet || !ok) toast(ok ? 'Verstuurd naar je telefoon' : 'Geen verbinding');
 }
 
 // meteen zelf tonen (de telefoon bevestigt een fractie later)
@@ -161,6 +162,37 @@ $('#pairForm').addEventListener('submit', async e => {
   const name = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || 'Computer';
   setTimeout(() => Relay.pub(T.pair(code), JSON.stringify({ pub, nonce, name: name + ' · browser' })), 400);
   setTimeout(() => { if (!done) { Relay.unsub(replyTopic); msg.textContent = 'Geen antwoord. Klopt de code, en staat de Koppel-tab open op je telefoon?'; } }, 15000);
+});
+
+// ---- camera live bekijken ----
+const Peek = {
+  on: false, timer: null, last: 0,
+  toggle() {
+    this.on = !this.on;
+    $('#vCamBody').hidden = !this.on;
+    $('#vCamBtn').textContent = this.on ? 'Stop camerabeeld' : 'Toon camerabeeld';
+    clearInterval(this.timer);
+    if (this.on) {
+      $('#vCamInfo').textContent = 'Wachten op beeld van je telefoon…';
+      const ask = () => sendCmd({ type: 'peek' }, true);
+      ask(); this.timer = setInterval(ask, 10000);   // telefoon stuurt 15 s lang, wij vragen elke 10 s opnieuw
+    }
+  },
+  show(m) {
+    if (!this.on) return;
+    this.last = Date.now();
+    if (m.img) $('#vCamImg').src = m.img; else $('#vCamImg').removeAttribute('src');
+    const q = m.q != null ? Math.round(m.q * 100) + '%' + (m.q >= .6 ? ' goed' : m.q >= .42 ? ' matig' : ' slecht') : '–';
+    const d = m.d ? ` · vakken ${m.d.vakken} · ringen ${m.d.ringen} · kleur ${m.d.kleur} · in beeld ${Math.round(m.d.inBeeld * 100)}%` : '';
+    $('#vCamInfo').textContent = !m.img
+      ? 'Camera staat uit op je telefoon. Open de Camera-tab of start een spel met CAM aan.'
+      : `Kalibratie ${m.cal ? q : 'nog niet gedaan'}${m.cal ? d : ''}${m.wiz ? ' · wizard: ' + m.wiz : ''} · ${m.status}`;
+  },
+};
+$('#vCamBtn').onclick = () => Peek.toggle();
+Relay.on(async (topic, text) => {
+  if (!V.link || !V.key || topic !== T.cam(V.link.ch)) return;
+  try { Peek.show(await unseal(V.key, text)); } catch (e) {}
 });
 
 let logoutArm = false;
