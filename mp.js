@@ -20,30 +20,146 @@ const TF = {
   hi: code => RELAY_PREFIX + 'fr/' + code,                 // vriendverzoeken voor deze code
   re: (code, nonce) => RELAY_PREFIX + 'fr/' + code + '/' + nonce,
   ch: ch => RELAY_PREFIX + 'm/' + ch,                      // versleuteld kanaal per vriendenpaar
+  id: code => RELAY_PREFIX + 'id/' + code,                 // wie heeft deze spelerscode (bewaard bericht)
+  rank: code => RELAY_PREFIX + 'rank/' + code,             // openbare ranking-stats per speler
 };
+const normCode = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const CODE_RE = /^[A-Z0-9]{3,12}$/;
 const esc = s => String(s == null ? '' : s).replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[c]));
 const cleanName = s => String(s || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 20) || 'Vriend';
 const newRec = () => ({ w: 0, l: 0, d: 0, sw: 0, sl: 0 });
 
 const MP = {
   me: null, friends: [], match: null, keys: {}, seen: new Set(), helloSeen: new Set(), declined: new Set(),
-  adding: null, pick: null,
+  adding: null, pick: null, waiters: {}, rank: {}, rankView: 'all', claimText: '',
 
   async init() {
     this.me = store.get('dt_me', null);
-    if (!this.me || !/^\d{6}$/.test(this.me.code)) {
-      this.me = { id: rid(8), code: String(crypto.getRandomValues(new Uint32Array(1))[0] % 1e6).padStart(6, '0'), name: 'Speler' };
-    }
+    if (!this.me || !/^[0-9a-f]{16}$/.test(this.me.id)) this.me = { id: rid(8), name: 'Speler' };
+    if (!this.me.claimed) { this.me.claimed = false; this.me.code = ''; }   // oude automatische code: zelf een unieke kiezen
     this.friends = store.get('dt_friends', []);
     this.match = store.get('dt_match', null);
     this.save();
     for (const f of this.friends) { this.keys[f.ch] = await aesKey(f.key); Relay.sub(TF.ch(f.ch)); }
-    Relay.sub(TF.hi(this.me.code));
+    if (this.me.claimed) Relay.sub(TF.hi(this.me.code));
+    Relay.sub(TF.rank('+'));
     Relay.on((t, s) => this.onMsg(t, s));
-    Relay.onStatus(ok => { if (ok) this.beat(); this.refresh(); });
+    Relay.onStatus(ok => { if (ok) { this.beat(); this.reassert(); this.publishRank(); } this.refresh(); });
     setInterval(() => this.beat(), 6000);
     setInterval(() => this.refresh(), 2000);
+    setInterval(() => this.reassert(), 5 * 60e3);
     this.refresh();
+  },
+
+  // ---------- unieke spelerscode: wie hem eerst pakt ----------
+  // Een bewaard (retained) bericht op id/<CODE> zegt van wie de code is.
+  read(topic, ms = 1600) {
+    return new Promise(res => {
+      let last = null;
+      this.waiters[topic] = t => { last = t; };
+      Relay.sub(topic);
+      setTimeout(() => { delete this.waiters[topic]; Relay.unsub(topic); res(last); }, ms);
+    });
+  },
+  parseClaim(t) {
+    try { const c = JSON.parse(t); return c && /^[0-9a-f]{16}$/.test(c.id) && Number.isFinite(c.since) ? c : null; } catch (e) { return null; }
+  },
+  claimMsg(t) { this.claimText = t; this.renderClaim(); this.refresh(true); },
+
+  async claim(raw) {
+    const code = normCode(raw);
+    if (!CODE_RE.test(code)) return this.claimMsg('Kies 3 tot 12 letters of cijfers');
+    if (code === this.me.code && this.me.claimed) return this.claimMsg(`${code} is al van jou`);
+    if (!Relay.ok) return this.claimMsg('Geen internet — probeer zo opnieuw');
+    if (this.claiming) return;
+    this.claiming = true; this.claimMsg(`Kijken of ${code} vrij is…`);
+    try {
+      const cur = this.parseClaim(await this.read(TF.id(code)));
+      if (cur && cur.id !== this.me.id) return this.claimMsg(`${code} is al bezet — kies een andere`);
+      const since = cur ? cur.since : Date.now();
+      Relay.pub(TF.id(code), JSON.stringify({ id: this.me.id, since, name: this.me.name }), true);
+      await new Promise(r => setTimeout(r, 1200 + Math.random() * 600));
+      const after = this.parseClaim(await this.read(TF.id(code)));      // tegelijk geclaimd? het laatst bewaarde bericht beslist, voor iedereen gelijk
+      if (!after || after.id !== this.me.id) return this.claimMsg(`${code} werd net door iemand anders gepakt — kies een andere`);
+      if (this.me.claimed && this.me.code) {            // oude code vrijgeven
+        Relay.unsub(TF.hi(this.me.code)); Relay.pub(TF.id(this.me.code), '', true); Relay.pub(TF.rank(this.me.code), '', true); delete this.rank[this.me.code];
+      }
+      Object.assign(this.me, { code, claimed: true, since });
+      this.save(); Relay.sub(TF.hi(code)); this.beat(); this.publishRank();
+      Snd.play('whistle'); toast(`✓ ${code} is van jou`);
+      this.claimText = ''; $('#mpClaim').hidden = true; this.refresh(true);
+    } finally { this.claiming = false; this.renderClaim(); this.refresh(true); }   // knop weer bruikbaar
+  },
+
+  // bij elke start: staat mijn claim er nog? (gratis dienst kan bewaarde berichten kwijtraken)
+  async reassert() {
+    if (!this.me.claimed || !Relay.ok || this.claiming) return;
+    const code = this.me.code, cur = this.parseClaim(await this.read(TF.id(code)));
+    if (!cur || cur.id === this.me.id || cur.since > (this.me.since || 0)) {
+      if (!cur || cur.id !== this.me.id) Relay.pub(TF.id(code), JSON.stringify({ id: this.me.id, since: this.me.since || Date.now(), name: this.me.name }), true);
+      return;
+    }
+    // iemand had hem eerder: dan is hij niet van ons
+    this.me.claimed = false; this.me.code = ''; this.save(); Relay.unsub(TF.hi(code));
+    toast(`Code ${code} is van iemand anders — kies een nieuwe`); this.askedClaim = false; this.refresh(true);
+  },
+
+  // ---------- ranking ----------
+  stats() {
+    const res = store.get('dt_results', []), h = store.get('dt_mphist', []);
+    let hf = 0, n180 = 0;
+    for (const r of res) { hf = Math.max(hf, r.fin || 0); n180 += r.n180 || 0; }
+    const x = h.filter(m => m.game === 'x01');
+    return { hf, n180, w501: x.filter(m => m.a > m.b).length, p501: x.length, s501: x.reduce((a, m) => a + m.a, 0) };
+  },
+  publishRank() {
+    clearTimeout(this.rt);
+    this.rt = setTimeout(() => {
+      if (!this.me.claimed || !Relay.ok) return;
+      const st = { id: this.me.id, code: this.me.code, name: this.me.name, ...this.stats(), t: Date.now() };
+      Relay.pub(TF.rank(this.me.code), JSON.stringify(st), true);
+      this.rank[this.me.code] = st; this.refresh();
+    }, 250);
+  },
+  onRank(code, text) {
+    if (!text) { delete this.rank[code]; return; }
+    try {
+      const r = JSON.parse(text), n = v => Math.max(0, Math.min(1e6, Math.floor(+v || 0)));
+      if (r.code !== code || !CODE_RE.test(code) || !/^[0-9a-f]{16}$/.test(r.id)) return;
+      this.rank[code] = { id: r.id, code, name: cleanName(r.name), hf: Math.min(170, n(r.hf)), n180: n(r.n180), w501: n(r.w501), p501: n(r.p501), s501: n(r.s501), t: n(r.t) };
+    } catch (e) {}
+  },
+  rankList(view = this.rankView) {
+    const fr = new Set(this.friends.map(f => f.id).concat(this.me.id));
+    return Object.values(this.rank).filter(r => view === 'all' || fr.has(r.id))
+      .sort((a, b) => b.w501 - a.w501 || b.n180 - a.n180 || b.hf - a.hf || a.code.localeCompare(b.code));
+  },
+  rankHTML() {
+    const list = this.rankList(), fr = new Set(this.friends.map(f => f.id));
+    const rows = list.slice(0, 100).map((r, k) => `<tr class="${r.id === this.me.id ? 'me' : fr.has(r.id) ? 'fr' : ''}"><td>${k + 1}</td>
+      <td>${esc(r.name)}<br><span class="empty small">${esc(r.code)}</span></td><td>${r.w501}<span class="empty small">/${r.p501}</span></td><td>${r.n180}</td><td>${r.hf || '–'}</td></tr>`).join('');
+    return `<h2>Ranking</h2><div class="zones"><button data-act="rk" data-v="all" class="${this.rankView === 'all' ? 'on' : ''}">Iedereen</button><button data-act="rk" data-v="fr" class="${this.rankView === 'fr' ? 'on' : ''}">Vrienden</button></div>
+      ${rows ? `<table class="mpt lb"><tr><th>#</th><th>Speler</th><th>501 W</th><th>180</th><th>Fin</th></tr>${rows}</table>` : '<p class="empty">Nog niemand in de ranking.</p>'}
+      <p class="empty small">501 W = gewonnen 501-potjes / gespeeld · 180 = alle spellen · Fin = hoogste finish</p>`;
+  },
+
+  // p = voorvoegsel voor de ids (de vorm staat soms op de pagina én in de pop-up)
+  claimFormHTML(title, p, code = '') {
+    return `<h2>${title}</h2>
+      <p class="empty">Uniek: wie hem het eerst pakt, krijgt hem. Je vrienden vinden je ermee en je komt ermee in de ranking.</p>
+      <div class="label">Jouw naam</div><input id="${p}Name" class="cname" maxlength="20" value="${esc(this.me.name)}">
+      <div class="label">Spelerscode (3–12 letters/cijfers)</div><input id="${p}Code" maxlength="12" placeholder="bv. NICK180" autocomplete="off" autocapitalize="characters" value="${esc(code)}">
+      <p class="caltext">${esc(this.claimText)}</p>
+      <button data-act="claim" data-p="${p}" ${this.claiming ? 'disabled' : ''}>${this.claiming ? 'Bezig…' : 'Claim deze code'}</button>`;
+  },
+  renderClaim() {
+    const m = $('#mpClaim'); if (!m || m.hidden) return;
+    const c = $('#mcCode') ? $('#mcCode').value : '';
+    $('#mpClaimCard').innerHTML = this.claimFormHTML('KIES JE SPELERSCODE', 'mc', c) + '<button data-act="later" class="ghost">Later</button>';
+  },
+  maybeAskClaim() {
+    if (this.me.claimed || this.askedClaim || !Relay.ok || curPage !== 'home' || $$('.modal').some(x => !x.hidden)) return;
+    this.askedClaim = true; $('#mpClaim').hidden = false; this.renderClaim();
   },
 
   save() { store.set('dt_me', this.me); store.set('dt_friends', this.friends); store.set('dt_match', this.match); },
@@ -66,7 +182,7 @@ const MP = {
   },
   msgFor(f) {
     const m = this.match;
-    const base = { type: 'on', name: this.me.name, tot: this.totals() };
+    const base = { type: 'on', name: this.me.name, code: this.me.claimed ? this.me.code : '', tot: this.totals() };
     if (m && m.fid === f.id) base.m = { mid: m.mid, host: m.host, game: m.game, opts: m.opts, sets: m.sets, seeds: m.seeds, status: m.status, mine: m.mine, prog: m.prog };
     return base;
   },
@@ -74,7 +190,9 @@ const MP = {
   push() { const m = this.match; const f = m && this.friend(m.fid); if (f) this.send(f, this.msgFor(f)); },
 
   async onMsg(topic, text) {
-    if (topic === TF.hi(this.me.code)) return this.onHello(text);
+    if (this.waiters[topic]) return this.waiters[topic](text);
+    if (topic.startsWith(RELAY_PREFIX + 'rank/')) { this.onRank(topic.slice((RELAY_PREFIX + 'rank/').length), text); return this.refresh(); }
+    if (this.me.claimed && topic === TF.hi(this.me.code)) return this.onHello(text);
     if (this.adding && topic === this.adding.reply) return this.onReply(text);
     const f = this.friends.find(x => topic === TF.ch(x.ch)); if (!f) return;
     let m; try { m = await unseal(this.keys[f.ch], text); } catch (e) { return; }
@@ -83,6 +201,7 @@ const MP = {
     this.seen.add(m.n);
     f.seen = Date.now();
     if (m.name) f.name = cleanName(m.name);
+    if (typeof m.code === 'string' && (m.code === '' || CODE_RE.test(m.code))) f.code = m.code;
     if (m.tot && typeof m.tot === 'object') f.tot = { w: +m.tot.w || 0, l: +m.tot.l || 0, d: +m.tot.d || 0 };
     if (m.type === 'bye') return this.dropFriend(f.id, false);
     if (m.m) this.applyMatch(f, m.m);
@@ -99,19 +218,24 @@ const MP = {
       let f = this.friend(h.id);
       if (f) Relay.unsub(TF.ch(f.ch));                      // opnieuw gekoppeld: altijd een nieuwe sleutel
       else { f = { id: h.id, rec: newRec() }; this.friends.push(f); }
-      Object.assign(f, { name: cleanName(h.name), ch: rid(16), key: newAesRaw(), seen: Date.now() });
+      Object.assign(f, { name: cleanName(h.name), code: CODE_RE.test(normCode(h.code)) ? normCode(h.code) : '', ch: rid(16), key: newAesRaw(), seen: Date.now() });
       this.keys[f.ch] = await aesKey(f.key); Relay.sub(TF.ch(f.ch));
-      Relay.pub(TF.re(this.me.code, h.nonce), JSON.stringify({ pub, box: await seal(shared, { ch: f.ch, key: f.key, id: this.me.id, name: this.me.name }) }));
+      Relay.pub(TF.re(this.me.code, h.nonce), JSON.stringify({ pub, box: await seal(shared, { ch: f.ch, key: f.key, id: this.me.id, name: this.me.name, code: this.me.code }) }));
       this.save(); Snd.play('whistle'); toast(`${f.name} is nu je vriend ✓`); this.refresh(true);
     } catch (e) {}
   },
 
   async addFriend(code) {
-    code = String(code || '').replace(/\D/g, '');
-    if (code.length !== 6) return toast('Een vriendcode heeft 6 cijfers');
+    code = normCode(code);
+    if (!this.me.claimed) { toast('Kies eerst je eigen spelerscode'); this.askedClaim = false; return this.maybeAskClaim(); }
+    if (!CODE_RE.test(code)) return toast('Een spelerscode heeft 3 tot 12 letters of cijfers');
     if (code === this.me.code) return toast('Dat is je eigen code 🙂');
     if (!Relay.ok) return toast('Geen internet — probeer zo opnieuw');
     if (this.adding) { clearTimeout(this.adding.t); Relay.unsub(this.adding.reply); }
+    this.adding = { code, reply: null, t: 0 }; this.refresh(true);
+    const owner = this.parseClaim(await this.read(TF.id(code), 1500));
+    if (!owner) { this.adding = null; this.refresh(true); return toast(`Spelerscode ${code} bestaat niet`); }
+    if (this.friend(owner.id) && this.friend(owner.id).ch) toast('Al je vriend — sleutel wordt vernieuwd');
     const { kp, pub } = await ecdhPair(), nonce = rid(8), reply = TF.re(code, nonce);
     this.adding = { kp, reply, code, t: setTimeout(() => {
       if (!this.adding || this.adding.reply !== reply) return;
@@ -119,7 +243,7 @@ const MP = {
       toast('Geen antwoord. Heeft je vriend de app open en de code goed?'); this.refresh(true);
     }, 20000) };
     Relay.sub(reply);
-    setTimeout(() => Relay.pub(TF.hi(code), JSON.stringify({ pub, nonce, id: this.me.id, name: this.me.name })), 300);
+    setTimeout(() => Relay.pub(TF.hi(code), JSON.stringify({ pub, nonce, id: this.me.id, name: this.me.name, code: this.me.code })), 300);
     this.refresh(true);
   },
 
@@ -131,7 +255,7 @@ const MP = {
       clearTimeout(a.t); Relay.unsub(a.reply); this.adding = null;
       let f = this.friend(box.id);
       if (f) Relay.unsub(TF.ch(f.ch)); else { f = { id: box.id, rec: newRec() }; this.friends.push(f); }
-      Object.assign(f, { name: cleanName(box.name), ch: box.ch, key: box.key, seen: Date.now() });
+      Object.assign(f, { name: cleanName(box.name), code: CODE_RE.test(normCode(box.code)) ? normCode(box.code) : a.code, ch: box.ch, key: box.key, seen: Date.now() });
       this.keys[f.ch] = await aesKey(f.key); Relay.sub(TF.ch(f.ch));
       this.save(); Snd.play('whistle'); toast(`${f.name} toegevoegd ✓`); this.beat(); this.refresh(true);
     } catch (e) {}
@@ -232,7 +356,7 @@ const MP = {
         }
         const h = store.get('dt_mphist', []); h.push({ t: Date.now(), fid: m.fid, game: m.game, a: t.a, b: t.b }); store.set('dt_mphist', h.slice(-200));
         Snd.play(t.a > t.b ? 'max' : 'done');
-        this.save(); this.push(); this.openBoard();
+        this.save(); this.push(); this.openBoard(); this.publishRank();
       }
     }
     this.renderBoard(); this.bar();
@@ -334,7 +458,7 @@ const MP = {
   refresh(force) {
     const nb = $('nav [data-page="samen"]');
     if (nb) nb.classList.toggle('dot', !!this.match && this.match.status === 'invited');
-    this.bar(); this.renderBoard();
+    this.bar(); this.renderBoard(); this.maybeAskClaim();
     if (curPage !== 'samen') return;
     const body = $('#mpBody');
     if (!force && body.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;   // niet storen tijdens typen
@@ -376,24 +500,35 @@ const MP = {
           <span class="empty">Onderling: ${r.w} gewonnen · ${r.l} verloren${r.d ? ' · ' + r.d + ' gelijk' : ''} (sets ${r.sw}–${r.sl})</span></span>
           <span class="fbtns">${this.active() ? '' : `<button class="small" data-act="pick" data-f="${f.id}">Uitdagen</button>`}<button class="ghost small" data-act="del" data-f="${f.id}">✕</button></span></div>${chooser}`;
     }).join('') || '<p class="empty">Nog geen vrienden. Voeg er hieronder een toe.</p>';
-    const meCard = `<div class="scard"><h2>Jij</h2>
-        <div class="label">Jouw vriendcode</div><div class="kpcode">${this.me.code.slice(0, 3)} ${this.me.code.slice(3)}</div>
-        <p class="empty">Geef deze code aan je vriend. Hij vult hem in bij Samen → Vriend toevoegen.</p>
-        <div class="label">Jouw naam</div><input id="mpName" maxlength="20" value="${esc(this.me.name)}"></div>`;
+    const spCode = $('#spCode') ? $('#spCode').value : '';
+    const meCard = this.me.claimed && !this.changeCode
+      ? `<div class="scard"><h2>Jij</h2>
+        <div class="label">Jouw spelerscode</div><div class="kpcode">${esc(this.me.code)}</div>
+        <p class="empty">Uniek en van jou. Geef hem aan je vriend: hij vult hem in bij Vriend toevoegen.</p>
+        <div class="label">Jouw naam</div><input id="mpName" class="cname" maxlength="20" value="${esc(this.me.name)}">
+        <button data-act="chg" class="ghost small">Andere code kiezen</button></div>`
+      : `<div class="scard hot">${this.claimFormHTML(this.me.claimed ? 'Andere spelerscode' : 'Kies je spelerscode', 'sp', spCode)}
+        ${this.me.claimed ? '<button data-act="chgx" class="ghost small">Annuleren</button>' : ''}</div>`;
     const addCard = `<div class="scard"><h2>Vriend toevoegen</h2>
-        <p class="empty">Vul de vriendcode van je vriend in. Hij moet de app open hebben.</p>
-        <div class="btnrow"><input id="mpCode" inputmode="numeric" maxlength="7" placeholder="123 456" autocomplete="off">
+        <p class="empty">Vul de spelerscode van je vriend in. Hij moet de app open hebben.</p>
+        <div class="btnrow"><input id="mpCode" maxlength="12" placeholder="SPELERSCODE" autocomplete="off" autocapitalize="characters">
         <button data-act="add" ${this.adding ? 'disabled' : ''}>${this.adding ? 'Verbinden…' : 'Toevoegen'}</button></div></div>`;
     const friendsCard = `<div class="scard"><h2>Vrienden (${this.friends.length})</h2>${fl}</div>`;
+    const rankCard = `<div class="scard">${this.rankHTML()}</div>`;
     return this.friends.length
-      ? `${conn}${mh}${friendsCard}<div class="scard">${this.leaderHTML()}</div>${addCard}${meCard}`
-      : `${conn}${mh}${meCard}${addCard}`;   // nieuw: eerst je eigen code en toevoegen
+      ? `${conn}${mh}${friendsCard}<div class="scard">${this.leaderHTML()}</div>${rankCard}${addCard}${meCard}`
+      : `${conn}${mh}${meCard}${addCard}${rankCard}`;   // nieuw: eerst je eigen code en toevoegen
   },
 
   click(e) {
     const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
     const a = b.dataset.act, m = this.match;
     if (a === 'add') return this.addFriend($('#mpCode').value);
+    if (a === 'claim') { const p = b.dataset.p; this.setName($('#' + p + 'Name').value); return this.claim($('#' + p + 'Code').value).then(() => { if (this.me.claimed) this.changeCode = false; this.refresh(true); }); }
+    if (a === 'later') { $('#mpClaim').hidden = true; return; }
+    if (a === 'chg') { this.changeCode = true; this.claimText = ''; return this.render(); }
+    if (a === 'chgx') { this.changeCode = false; return this.render(); }
+    if (a === 'rk') { this.rankView = b.dataset.v; return this.render(); }
     if (a === 'pick') { this.pick = { fid: b.dataset.f, game: (this.pick && this.pick.game) || 'x01', sets: (this.pick && this.pick.sets) || 3 }; return this.render(); }
     if (a === 'pg') { this.pick.game = b.dataset.g; return this.render(); }
     if (a === 'ps') { this.pick.sets = +b.dataset.s; return this.render(); }
@@ -416,8 +551,19 @@ window.MP = MP;
 $('#mpBody').addEventListener('click', e => MP.click(e));
 $('#mpBoard').addEventListener('click', e => MP.click(e));
 $('#mpBar').addEventListener('click', e => MP.click(e));
-$('#mpBody').addEventListener('change', e => {
-  if (e.target.id === 'mpName') { MP.me.name = cleanName(e.target.value) === 'Vriend' ? 'Speler' : cleanName(e.target.value); MP.save(); MP.beat(); toast('Naam opgeslagen'); }
-});
-$('#mpBody').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'mpCode') MP.addFriend(e.target.value); });
+MP.setName = function (v) {
+  const n = cleanName(v) === 'Vriend' ? 'Speler' : cleanName(v);
+  if (n === this.me.name) return;
+  this.me.name = n; this.save(); this.beat(); this.publishRank();
+};
+$('#mpClaim').addEventListener('click', e => MP.click(e));
+for (const el of [$('#mpBody'), $('#mpClaim')]) {
+  el.addEventListener('change', e => { if (e.target.classList.contains('cname')) { MP.setName(e.target.value); toast('Naam opgeslagen'); } });
+  el.addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    if (e.target.id === 'mpCode') MP.addFriend(e.target.value);
+    const p = (e.target.id.match(/^(sp|mc)Code$/) || [])[1];
+    if (p) MP.click({ target: el.querySelector(`[data-act=claim][data-p=${p}]`) });
+  });
+}
 MP.init();

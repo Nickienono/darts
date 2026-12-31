@@ -185,4 +185,8 @@ nav button.dot::after { content: " ●"; color: var(--red); }
 .fbtns { display: flex; gap: 6px; flex-shrink: 0; }
 .mppick { padding: 6px 0 10px; }
 #mpBody input { width: 100%; box-sizing: border-box; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--line); background: #111; color: var(--fg); font-size: 1.1rem; font-family: var(--mono); }
-#mpBody .btnrow input { margin-top: 8px; }
+#mpBody .btnrow input { margin-top: 8px; }.mpt tr.fr td { color: #9ecbff; }
+#mpClaim .card { text-align: left; max-height: 92dvh; overflow: auto; }
+#mpClaim input, .scard input#spCode, .scard input#spName { width: 100%; box-sizing: border-box; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--line); background: #111; color: var(--fg); font-size: 1.1rem; font-family: var(--mono); text-transform: uppercase; }
+#mpClaim input.cname, #spName { text-transform: none; }
+#mpCode { text-transform: uppercase; }

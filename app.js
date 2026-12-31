@@ -78,11 +78,12 @@ function undo() {
 function finish() {
   const g = GAMES[S.key];
   const res = store.get('dt_results', []);
-  res.push({ g: S.key, t: Date.now(), ...g.result(S.state) });
+  res.push({ g: S.key, t: Date.now(), ...g.result(S.state), ...gameExtras(S.key, S.opts, S.darts) });
   store.set('dt_results', res);
   S.saved = true;
   Snd.play('done');
   Sync.changed();
+  if (window.MP) MP.publishRank();                       // ranking bijwerken (180's, hoogste finish)
   if (S.mp && window.MP) return MP.setDone();          // tegen een vriend: set-uitslag + klassement
   $('#doneText').innerHTML = g.summary(S.state);
   $('#done').hidden = false;

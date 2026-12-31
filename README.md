@@ -36,8 +36,8 @@ Is je telefoon een beetje verschoven, dan stelt hij zichzelf bij. Lukt dat niet,
 
 Ieder gooit op zijn eigen bord, waar je ook bent. Camera of zelf tikken, allebei werkt.
 
-1. Open de tab **Samen**. Daar staat je **vriendcode** (6 cijfers, blijft altijd hetzelfde) en je naam.
-2. Je vriend vult jouw code in bij **Vriend toevoegen** (jullie hebben allebei de app open). Klaar: jullie zijn vrienden.
+1. De eerste keer kies je je eigen **spelerscode** (3–12 letters/cijfers, bv. NICK180). Die is **uniek**: wie hem het eerst claimt, krijgt hem. Is hij al bezet, dan kies je een andere.
+2. Je vriend vult jouw spelerscode in bij **Samen → Vriend toevoegen** (jullie hebben allebei de app open). Klaar: jullie zijn vrienden.
 3. Tik bij je vriend op **Uitdagen**, kies een spel en **1 set, best of 3 of best of 5**.
 4. Je vriend tikt op **Meedoen**. Jij tikt op **Start set 1**.
 5. Tijdens het spel zie je bovenaan hoe je vriend ervoor staat.
@@ -47,6 +47,15 @@ Wie wint de set? 501 en Around the Clock: de minste darts. Bob's 27: de meeste p
 Bij elke set krijg je allebei precies dezelfde finishes.
 
 Ben je vriend offline? Dan krijgt hij de uitnodiging zodra hij de app opent.
+
+### Ranking
+In **Samen → Ranking** staan alle spelers met een spelerscode (knop **Iedereen**) of alleen je vrienden (knop **Vrienden**):
+- **501 W:** gewonnen 501-potjes tegen anderen / gespeeld
+- **180:** aantal 180's in alle spellen (ook als je alleen traint)
+- **Fin:** je hoogste finish (501 en Uitgooi-training)
+
+De volgorde is: meeste 501-winst, dan meeste 180's, dan hoogste finish.
+Let op: je naam, spelerscode en deze 3 cijfers zijn openbaar zichtbaar. Je potjes en berichten met vrienden blijven versleuteld.
 
 ## Koppelen met je computer
 

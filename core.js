@@ -7,9 +7,12 @@ const ORDER = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 1
 const RINGS = { bull: 6.35, obull: 15.9, tIn: 99, tOut: 107, dIn: 162, dOut: 170 };
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+// ?p=naam = los profiel op hetzelfde apparaat (voor testen met meerdere spelers)
+const NS = (new URLSearchParams(location.search).get('p') || '').replace(/\W/g, '').slice(0, 12);
 const store = {
-  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+  key: k => NS ? NS + ':' + k : k,
+  get(k, d) { try { const v = localStorage.getItem(this.key(k)); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(this.key(k), JSON.stringify(v)); } catch (e) {} },
 };
 
 // z = 'i' (binnenste single, tussen bull en triple) of 'o' (buitenste single, tussen triple en double)
@@ -119,6 +122,20 @@ function dartPoint(d, opts) {
 function visitIndices(state, total) {
   const k = state.cur.length || (state.last ? state.last.length : 0);
   return [...Array(k)].map((_, j) => total - k + j);
+}
+
+// extra's per gespeeld spel: aantal 180's (beurt van 3 pijlen, geen bust) en hoogste finish
+function gameExtras(key, opts, darts) {
+  const g = GAMES[key], s = g.create(opts);
+  let n180 = 0, fin = 0;
+  for (const d of darts) {
+    const pre = key === 'x01' ? s.visitStart : key === 'co' ? s.targets[s.i] : 0, okBefore = s.ok;
+    g.apply(s, d);
+    if (!s.cur.length && s.last.length === 3 && s.msg !== 'BUST' && s.last.reduce((a, x) => a + (x.score || 0), 0) === 180) n180++;
+    if (key === 'x01' && s.done) fin = Math.max(fin, pre);
+    if (key === 'co' && s.ok > okBefore) fin = Math.max(fin, pre);
+  }
+  return { n180, fin };
 }
 
 function replay(key, opts, darts) {
