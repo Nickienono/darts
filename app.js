@@ -1086,7 +1086,7 @@ const Wiz = {
     if (!this.isOpen) return;
     if (Cam.cal && !forceTaps) {
       const q = Cam.score();
-      if (q >= Q_OK) { Cam.setCal(Cam.cal.pts, q); return this.success(q); }
+      if (q >= Q_OK || (Cam.locked && q >= Q_BAD)) { Cam.setCal(Cam.cal.pts, q); return this.success(q); }   // vast = niet opnieuw zoeken
       this.set('busy', 'Camera verschoven? Even zelf bijstellen…');
       await new Promise(r => setTimeout(r, 50));
       const r = Cam.autoCal(Cam.cal.pts);
@@ -1142,6 +1142,7 @@ const Wiz = {
 
   success(q, auto) {
     Cam.setLock(true);                                    // goed = vastzetten, blijft zo tot jij opnieuw kalibreert
+    Cam.enabled = true; store.set('dt_camon', true); $('#camOn').checked = true;   // gekalibreerd = camera telt mee in het spel
     Snd.play('whistle');
     if (navigator.vibrate) navigator.vibrate([40, 60, 40]);
     this.auto = !!auto;
@@ -1189,7 +1190,7 @@ function updateCam() {
   if (curPage !== 'camera') updateCam.page = curPage;
   const inGame = curPage === 'game' && Cam.enabled && Cam.cal;
   $('#camMini').hidden = $('#miniBar').hidden = $('#miniStatus').hidden = !inGame;
-  $('#camOffBar').hidden = !(curPage === 'game' && !Cam.enabled);
+  $('#camOffBar').hidden = !(curPage === 'game' && !inGame);
   renderCalQ();
   if (curPage === 'camera') {
     Cam.attach('#camBig'); Cam.calText();
