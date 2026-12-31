@@ -406,6 +406,7 @@ function calScore(pts, fr, raw) {
   let H; try { H = solveH(BOARD_CAL, pts); } catch (e) { return 0; }
   if (!H || H.some(v => !isFinite(v))) return 0;
   const sl = [], sp = [], rq = [], rp = [], satR = [], satS = [];
+  const qR = [0, 0, 0, 0], qRn = [0, 0, 0, 0], qS = [0, 0, 0, 0], qSn = [0, 0, 0, 0];   // per kwart van het bord
   let miss = 0;
   for (let i = 0; i < 20; i++) {
     const dark = i % 2 === 0 ? 1 : -1;          // 20, 18, 13 … zijn donker met rode ringen
@@ -419,10 +420,11 @@ function calScore(pts, fr, raw) {
           const j = ((y + dy) * fr.W + x + dx) * 4; R += fr.d[j]; G += fr.d[j + 1]; B += fr.d[j + 2];
         }
         R /= 9; G /= 9; B /= 9;
-        const sat = Math.max(R, G, B) - Math.min(R, G, B);
+        const sat = Math.max(R, G, B) - Math.min(R, G, B), qd = (i / 5) | 0;
         if (kind === 's') { sl.push(.3 * R + .59 * G + .11 * B); sp.push(-dark); satS.push(sat); }
         else if (kind === 'e') satS.push(sat);
         else { rq.push(R - G); rp.push(dark); satR.push(sat); }
+        if (kind === 'r') { qR[qd] += sat; qRn[qd]++; } else { qS[qd] += sat; qSn[qd]++; }
       }
     }
   }
@@ -441,8 +443,17 @@ function calScore(pts, fr, raw) {
   if (cL < 0) return cL * .1;              // negatief = patroon omgekeerd (90° gedraaid getikt)
   // raw = voor het uitlijnen: ook kleine verbeteringen tellen (scherper op de ringen)
   if (raw) return (.4 * cL + .3 * Math.max(cR, 0) + .3 * cS) * keep;
-  return (.4 * cL + .3 * Math.max(cR, 0) + .3 * Math.min(1, Math.max(0, cS / .45))) * keep;
+  // elk kwart moet zijn ringen laten zien: ligt het raster aan één kant ernaast, dan zakt de score
+  let qMin = 1;
+  for (let k = 0; k < 4; k++) {
+    if (qRn[k] < 10 || qSn[k] < 10) continue;          // kwart buiten beeld: telt al mee in 'keep'
+    const r = qR[k] / qRn[k], s = qS[k] / qSn[k];
+    qMin = Math.min(qMin, Math.max(0, (r - s) / (r + s + 10)) / .3);
+  }
+  if (calScore.last) calScore.last.kwart = +Math.min(1, qMin).toFixed(2);
+  return (.4 * cL + .3 * Math.max(cR, 0) + .3 * Math.min(1, Math.max(0, cS / .45))) * keep * (1 - calScore.qw + calScore.qw * Math.min(1, qMin));
 }
+calScore.qw = .4;   // hoe zwaar een slecht kwart weegt
 
 // Kleine stapjes met de 4 punten schuiven zolang de score beter wordt.
 function climb(pts, fr, size) {
