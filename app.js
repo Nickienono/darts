@@ -96,11 +96,12 @@ function undo() {
 function finish() {
   const g = GAMES[S.key];
   const res = store.get('dt_results', []);
-  res.push({ g: S.key, t: Date.now(), ...g.result(S.state), ...gameExtras(S.key, S.opts, S.darts) });
+  res.push({ g: S.key, t: Date.now(), ...g.result(S.state), ...gameExtras(S.key, S.opts, S.darts), d: S.darts.map(x => x.label) });   // d = elke pijl
   store.set('dt_results', res);
   S.saved = true;
   Snd.play('done');
   Sync.changed();
+  if (window.DB) DB.soon();                                // online opslaan
   if (window.MP) MP.publishRank();                       // ranking bijwerken (180's, hoogste finish)
   if (S.mp && window.MP) return MP.setDone();          // tegen een vriend: set-uitslag + klassement
   $('#doneText').innerHTML = g.summary(S.state);
@@ -212,7 +213,7 @@ const Sync = {
   sentRes: {},
   async pushAll() {
     if (!Relay.ok || !this.computers.length) return;
-    const snap = snapshot(), res = store.get('dt_results', []).slice(-300);
+    const snap = snapshot(), res = store.get('dt_results', []).slice(-300).map(({ d, ...r }) => r);   // pijlen-lijst niet naar de pc (te groot)
     const rk = res.length + ':' + (res.length ? res[res.length - 1].t : 0);
     for (const c of this.computers) {
       const k = this.keys[c.ch];
@@ -324,7 +325,8 @@ function applyCmd(c) {
 }
 
 function unsave() {
-  const r = store.get('dt_results', []); r.pop(); store.set('dt_results', r);
+  const r = store.get('dt_results', []), gone = r.pop(); store.set('dt_results', r);
+  if (window.DB) DB.drop(gone);                                  // ook online weghalen
   S.saved = false; $('#done').hidden = true;
 }
 
@@ -1280,7 +1282,7 @@ function wire() {
   $('#btnAgain').onclick = () => { const { seed, ...o } = S.opts; startGame(S.key, o); };   // nieuwe seed = andere bot-pijlen
   $('#btnMenu').onclick = () => show('home');
   $('#btnDoneUndo').onclick = () => {
-    if (S.saved) { const r = store.get('dt_results', []); r.pop(); store.set('dt_results', r); S.saved = false; }
+    if (S.saved) unsave();                     // ook online weghalen
     $('#done').hidden = true;
     if (S.ended) { S.ended = false; rebuild(); renderGame(); Sync.changed(); } else undo();   // Einde terugdraaien = verder gooien
   };

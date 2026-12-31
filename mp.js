@@ -22,6 +22,7 @@ const TF = {
 };
 const normCode = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const CODE_RE = /^[A-Z0-9]{3,12}$/;
+const PIN_RE = /^[0-9]{4,8}$/;
 const esc = s => String(s == null ? '' : s).replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[c]));
 const cleanName = s => String(s || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 20) || 'Vriend';
 const newRec = () => ({ w: 0, l: 0, d: 0, sw: 0, sl: 0 });
@@ -63,21 +64,22 @@ const MP = {
   },
   claimMsg(t) { this.claimText = t; this.renderClaim(); this.refresh(true); },
 
-  async claim(raw) {
+  async claim(raw, pin) {
     const code = normCode(raw);
     if (!CODE_RE.test(code)) return this.claimMsg('Kies 3 tot 12 letters of cijfers');
     if (code === this.me.code && this.me.claimed) return this.claimMsg(`${code} is al van jou`);
+    if (!PIN_RE.test(pin || '')) return this.claimMsg('Kies een pincode van 4 tot 8 cijfers (die heb je nodig op een ander toestel)');
     if (!Relay.ok) return this.claimMsg('Geen internet — probeer zo opnieuw');
     if (this.claiming) return;
     this.claiming = true; this.claimMsg(`Kijken of ${code} vrij is…`);
     try {
       const cur = this.parseClaim(await this.read(TF.id(code)));
       if (cur && cur.id !== this.me.id) return this.claimMsg(`${code} is al bezet — kies een andere`);
+      // de database beslist: wie hem daar eerst vastlegt, is de eigenaar
+      let r; try { r = await DB.claim(code, pin, this.me.name, this.me.id); } catch (e) { return this.claimMsg('Geen verbinding met de online opslag — probeer zo opnieuw'); }
+      if (!r.ok) return this.claimMsg(r.err === 'bezet' ? `${code} is al bezet — kies een andere (of log in als hij van jou is)` : 'Dat lukte niet — probeer opnieuw');
       const since = cur ? cur.since : Date.now();
-      Relay.pub(TF.id(code), JSON.stringify({ id: this.me.id, since, name: this.me.name }), true);
-      await new Promise(r => setTimeout(r, 1200 + Math.random() * 600));
-      const after = this.parseClaim(await this.read(TF.id(code)));      // tegelijk geclaimd? het laatst bewaarde bericht beslist, voor iedereen gelijk
-      if (!after || after.id !== this.me.id) return this.claimMsg(`${code} werd net door iemand anders gepakt — kies een andere`);
+      Relay.pub(TF.id(code), JSON.stringify({ id: this.me.id, since, name: this.me.name }), true);   // zodat vrienden je vinden
       if (this.me.claimed && this.me.code) {            // oude code vrijgeven
         Relay.unsub(TF.hi(this.me.code)); Relay.pub(TF.id(this.me.code), '', true); Relay.pub(TF.rank(this.me.code), '', true); delete this.rank[this.me.code];
       }
@@ -92,7 +94,8 @@ const MP = {
   async reassert() {
     if (!this.me.claimed || !Relay.ok || this.claiming) return;
     const code = this.me.code, cur = this.parseClaim(await this.read(TF.id(code)));
-    if (!cur || cur.id === this.me.id || cur.since > (this.me.since || 0)) {
+    const mine = window.DB && DB.on() && DB.acct.code === code;     // online vastgelegd = zeker van ons
+    if (mine || !cur || cur.id === this.me.id || cur.since > (this.me.since || 0)) {
       if (!cur || cur.id !== this.me.id) Relay.pub(TF.id(code), JSON.stringify({ id: this.me.id, since: this.me.since || Date.now(), name: this.me.name }), true);
       return;
     }
@@ -118,7 +121,84 @@ const MP = {
       this.rank[this.me.code] = st; this.refresh();
     }, 250);
   },
+  // ranking uit de database (betrouwbaar, ook spelers die nu niet online zijn)
+  dbRank: new Set(),
+  mergeRank(rows) {
+    const n = v => Math.max(0, Math.min(1e6, Math.floor(+v || 0)));
+    this.dbRank = new Set();
+    for (const r of rows) {
+      if (!r || !CODE_RE.test(r.code)) continue;
+      this.dbRank.add(r.code);
+      const id = /^[0-9a-f]{16}$/.test(r.mp_id || '') ? r.mp_id : 'db-' + r.code;
+      this.rank[r.code] = { id, code: r.code, name: cleanName(r.name), hf: Math.min(170, n(r.hf)), n180: n(r.n180), w501: n(r.w501), p501: n(r.p501), t: Date.now() };
+    }
+    this.refresh();
+  },
+
+  // ---------- account (online opslag) ----------
+  // bestaande code (van vóór de database) online vastleggen met een pincode
+  async secure(pin) {
+    if (!PIN_RE.test(pin || '')) return this.claimMsg('Kies een pincode van 4 tot 8 cijfers');
+    this.claimMsg('Online vastleggen…');
+    let r; try { r = await DB.claim(this.me.code, pin, this.me.name, this.me.id); } catch (e) { return this.claimMsg('Geen verbinding — probeer zo opnieuw'); }
+    if (!r.ok) return this.claimMsg(r.err === 'bezet' ? `${this.me.code} staat online al op naam van iemand anders. Is hij van jou? Log dan in met je pincode.` : 'Dat lukte niet — probeer opnieuw');
+    this.claimText = ''; Snd.play('whistle'); toast('☁ Online opslag aan — je data staat nu veilig online'); this.refresh(true);
+  },
+  async login(raw, pin) {
+    const code = normCode(raw); this.lcode = code;    // code blijft staan als de pincode fout was
+    if (!CODE_RE.test(code) || !PIN_RE.test(pin || '')) return this.claimMsg('Vul je spelerscode en pincode in');
+    this.loggingIn = true; this.claimMsg('Inloggen…');
+    try {
+      let r; try { r = await DB.login(code, pin); } catch (e) { return this.claimMsg('Geen verbinding — probeer zo opnieuw'); }
+      if (!r.ok) return this.claimMsg({ onbekend: `${code} bestaat nog niet — claim hem eerst`, pin: 'Verkeerde pincode', wacht: 'Te vaak fout — probeer het over 15 minuten opnieuw' }[r.err] || 'Inloggen lukte niet');
+      this.loginMode = false; this.claimText = ''; $('#mpClaim').hidden = true;
+      Snd.play('whistle'); toast(`✓ Ingelogd als ${code} — al je data is terug`);
+    } finally { this.loggingIn = false; this.refresh(true); }
+  },
+  // na inloggen op een (nieuw) toestel: identiteit, vrienden en potjes van het account overnemen
+  async adopt(code, r) {
+    const p = r.profile || {};
+    if (this.me.claimed && this.me.code && this.me.code !== code) Relay.unsub(TF.hi(this.me.code));
+    const id = /^[0-9a-f]{16}$/.test(r.mp_id || '') ? r.mp_id : this.me.id;
+    Object.assign(this.me, { id, code, claimed: true, name: cleanName(r.name || this.me.name), since: (p.me && p.me.since) || this.me.since || Date.now() });
+    const have = new Set(this.friends.map(f => f.id));
+    for (const f of Array.isArray(p.friends) ? p.friends : []) {
+      if (!f || !f.id || !f.ch || !f.key || have.has(f.id)) continue;
+      this.friends.push(f); have.add(f.id);
+      try { this.keys[f.ch] = await aesKey(f.key); Relay.sub(TF.ch(f.ch)); } catch (e) {}
+    }
+    const hkey = m => (m.fid || '') + '|' + (m.t || ''), h = store.get('dt_mphist', []), hk = new Set(h.map(hkey));
+    const add = (Array.isArray(p.mphist) ? p.mphist : []).filter(m => m && !hk.has(hkey(m)));
+    if (add.length) store.set('dt_mphist', h.concat(add).sort((a, b) => (a.t || 0) - (b.t || 0)));
+    this.save(); Relay.sub(TF.hi(code)); this.beat(); this.reassert(); this.publishRank();
+  },
+  async logout() {
+    await DB.logout();
+    toast('Uitgelogd — je data blijft online bewaard'); this.refresh(true);
+  },
+  accountHTML() {
+    if (!window.DB) return '';
+    if (DB.on()) {
+      const at = DB.acct.at ? new Date(DB.acct.at).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' }) : '…';
+      return `<p class="${DB.err ? 'red' : 'ok'}">${DB.err ? '○ ' + esc(DB.err === 'offline' ? 'Offline — wordt later online gezet' : DB.err) : '☁ Online bewaard · laatst ' + at}</p>
+        <button data-act="logout" class="ghost small">Uitloggen op dit toestel</button>`;
+    }
+    if (this.me.claimed) return `<div class="label">Online opslag</div><p class="empty">Leg je code vast met een pincode. Dan staat al je data online en log je op elk toestel in.</p>
+      <div class="btnrow"><input id="secPin" type="password" inputmode="numeric" maxlength="8" placeholder="Pincode (4–8 cijfers)" autocomplete="new-password"><button data-act="secure">Vastleggen</button></div>
+      <p class="caltext">${esc(this.claimText)}</p>`;
+    return '';
+  },
+  loginFormHTML(p) {
+    return `<h2>Inloggen</h2><p class="empty">Al een spelerscode? Log in en al je data komt terug op dit toestel.</p>
+      <div class="label">Spelerscode</div><input id="${p}LCode" maxlength="12" placeholder="bv. NICK180" autocomplete="username" autocapitalize="characters" value="${esc(this.lcode || '')}">
+      <div class="label">Pincode</div><input id="${p}LPin" type="password" inputmode="numeric" maxlength="8" placeholder="4–8 cijfers" autocomplete="current-password">
+      <p class="caltext">${esc(this.claimText)}</p>
+      <button data-act="login" data-p="${p}" ${this.loggingIn ? 'disabled' : ''}>${this.loggingIn ? 'Bezig…' : 'Inloggen'}</button>
+      <button data-act="loginx" class="ghost small">Nieuwe code maken</button>`;
+  },
+
   onRank(code, text) {
+    if (this.dbRank.has(code)) return;        // database is leidend
     if (!text) { delete this.rank[code]; return; }
     try {
       const r = JSON.parse(text), n = v => Math.max(0, Math.min(1e6, Math.floor(+v || 0)));
@@ -146,20 +226,22 @@ const MP = {
       <p class="empty">Uniek: wie hem het eerst pakt, krijgt hem. Je vrienden vinden je ermee en je komt ermee in de ranking.</p>
       <div class="label">Jouw naam</div><input id="${p}Name" class="cname" maxlength="20" value="${esc(this.me.name)}">
       <div class="label">Spelerscode (3–12 letters/cijfers)</div><input id="${p}Code" maxlength="12" placeholder="bv. NICK180" autocomplete="off" autocapitalize="characters" value="${esc(code)}">
+      <div class="label">Pincode (4–8 cijfers) — hiermee log je in op een ander toestel</div><input id="${p}Pin" type="password" inputmode="numeric" maxlength="8" placeholder="bv. 4 cijfers die je onthoudt" autocomplete="new-password">
       <p class="caltext">${esc(this.claimText)}</p>
-      <button data-act="claim" data-p="${p}" ${this.claiming ? 'disabled' : ''}>${this.claiming ? 'Bezig…' : 'Claim deze code'}</button>`;
+      <button data-act="claim" data-p="${p}" ${this.claiming ? 'disabled' : ''}>${this.claiming ? 'Bezig…' : 'Claim deze code'}</button>
+      ${this.me.claimed ? '' : '<button data-act="loginform" class="ghost small">Ik heb al een code — inloggen</button>'}`;
   },
   renderClaim() {
     const m = $('#mpClaim'); if (!m || m.hidden) return;
     const c = $('#mcCode') ? $('#mcCode').value : '';
-    $('#mpClaimCard').innerHTML = this.claimFormHTML('KIES JE SPELERSCODE', 'mc', c) + '<button data-act="later" class="ghost">Later</button>';
+    $('#mpClaimCard').innerHTML = (this.loginMode ? this.loginFormHTML('mc') : this.claimFormHTML('KIES JE SPELERSCODE', 'mc', c)) + '<button data-act="later" class="ghost">Later</button>';
   },
   maybeAskClaim() {
     if (this.me.claimed || this.askedClaim || !Relay.ok || curPage !== 'home' || $$('.modal').some(x => !x.hidden)) return;
     this.askedClaim = true; $('#mpClaim').hidden = false; this.renderClaim();
   },
 
-  save() { store.set('dt_me', this.me); store.set('dt_friends', this.friends); store.set('dt_match', this.match); },
+  save() { store.set('dt_me', this.me); store.set('dt_friends', this.friends); store.set('dt_match', this.match); if (window.DB) DB.soon(); },
   friend(id) { return this.friends.find(f => f.id === id); },
   online(f) { return !!f && Date.now() - (f.seen || 0) < 20000; },
   active() { const m = this.match; return !!m && ['invite', 'invited', 'play'].includes(m.status); },
@@ -503,7 +585,9 @@ const MP = {
         <div class="label">Jouw spelerscode</div><div class="kpcode">${esc(this.me.code)}</div>
         <p class="empty">Uniek en van jou. Geef hem aan je vriend: hij vult hem in bij Vriend toevoegen.</p>
         <div class="label">Jouw naam</div><input id="mpName" class="cname" maxlength="20" value="${esc(this.me.name)}">
-        <button data-act="chg" class="ghost small">Andere code kiezen</button></div>`
+        ${this.accountHTML()}
+        ${window.DB && DB.on() ? '' : '<button data-act="chg" class="ghost small">Andere code kiezen</button>'}</div>`
+      : this.loginMode && !this.me.claimed ? `<div class="scard hot">${this.loginFormHTML('sp')}</div>`
       : `<div class="scard hot">${this.claimFormHTML(this.me.claimed ? 'Andere spelerscode' : 'Kies je spelerscode', 'sp', spCode)}
         ${this.me.claimed ? '<button data-act="chgx" class="ghost small">Annuleren</button>' : ''}</div>`;
     const addCard = `<div class="scard"><h2>Vriend toevoegen</h2>
@@ -521,7 +605,12 @@ const MP = {
     const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
     const a = b.dataset.act, m = this.match;
     if (a === 'add') return this.addFriend($('#mpCode').value);
-    if (a === 'claim') { const p = b.dataset.p; this.setName($('#' + p + 'Name').value); return this.claim($('#' + p + 'Code').value).then(() => { if (this.me.claimed) this.changeCode = false; this.refresh(true); }); }
+    if (a === 'claim') { const p = b.dataset.p; this.setName($('#' + p + 'Name').value); return this.claim($('#' + p + 'Code').value, $('#' + p + 'Pin').value).then(() => { if (this.me.claimed) this.changeCode = false; this.refresh(true); }); }
+    if (a === 'login') { const p = b.dataset.p; return this.login($('#' + p + 'LCode').value, $('#' + p + 'LPin').value); }
+    if (a === 'loginform') { this.loginMode = true; this.claimText = ''; this.renderClaim(); return this.render(); }
+    if (a === 'loginx') { this.loginMode = false; this.claimText = ''; this.renderClaim(); return this.render(); }
+    if (a === 'secure') return this.secure($('#secPin').value);
+    if (a === 'logout') { if (!b.dataset.arm) { b.dataset.arm = 1; b.textContent = 'Zeker uitloggen?'; return; } return this.logout(); }
     if (a === 'later') { $('#mpClaim').hidden = true; return; }
     if (a === 'chg') { this.changeCode = true; this.claimText = ''; return this.render(); }
     if (a === 'chgx') { this.changeCode = false; return this.render(); }
@@ -559,8 +648,11 @@ for (const el of [$('#mpBody'), $('#mpClaim')]) {
   el.addEventListener('keydown', e => {
     if (e.key !== 'Enter') return;
     if (e.target.id === 'mpCode') MP.addFriend(e.target.value);
-    const p = (e.target.id.match(/^(sp|mc)Code$/) || [])[1];
+    const p = (e.target.id.match(/^(sp|mc)(Code|Pin)$/) || [])[1];
     if (p) MP.click({ target: el.querySelector(`[data-act=claim][data-p=${p}]`) });
+    const q = (e.target.id.match(/^(sp|mc)L(Code|Pin)$/) || [])[1];
+    if (q) MP.click({ target: el.querySelector(`[data-act=login][data-p=${q}]`) });
+    if (e.target.id === 'secPin') MP.secure(e.target.value);
   });
 }
 MP.init();

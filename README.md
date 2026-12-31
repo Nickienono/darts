@@ -52,6 +52,15 @@ Na elke beurt zegt een Engelse stem het totaal van je 3 pijlen, zoals een caller
 ### Handsfree
 Gooi je 3 pijlen en trek ze eruit: de camera ziet dat het bord leeg is en gaat door naar de volgende beurt. Viel er een pijl uit het bord of ging hij ernaast, dan telt de app die vanzelf als mis.
 
+## Online account (al je data veilig online)
+
+- Bij **Samen** kies je je spelerscode **plus een pincode** (4–8 cijfers).
+- Vanaf dan gaat alles vanzelf online: elk potje met elke pijl, je stats, je vrienden en de ranking.
+- **Ander toestel of telefoon kwijt?** Open de app → Samen → "Ik heb al een code — inloggen" → code + pincode. Al je data komt terug.
+- Geen internet? Je speelt gewoon door; zodra je weer online bent gaat alles alsnog online.
+- Had je al een code van vóór het account? Bij Samen staat "Online opslag": kies een pincode en druk op Vastleggen.
+- 8x een foute pincode = 15 minuten op slot (tegen raden).
+
 ## Samen spelen (tegen vrienden)
 
 Ieder gooit op zijn eigen bord, waar je ook bent. Camera of zelf tikken, allebei werkt.
