@@ -32,6 +32,22 @@ Is je telefoon een beetje verschoven, dan stelt hij zichzelf bij. Lukt dat niet,
 - **3x raak, of een beurt van 100+:** positief fluitje · **180:** fanfare
 - **Bust:** zoemer · **Spel klaar:** fanfare · **Kalibratie gelukt:** fluitje
 
+## Samen spelen (tegen vrienden)
+
+Ieder gooit op zijn eigen bord, waar je ook bent. Camera of zelf tikken, allebei werkt.
+
+1. Open de tab **Samen**. Daar staat je **vriendcode** (6 cijfers, blijft altijd hetzelfde) en je naam.
+2. Je vriend vult jouw code in bij **Vriend toevoegen** (jullie hebben allebei de app open). Klaar: jullie zijn vrienden.
+3. Tik bij je vriend op **Uitdagen**, kies een spel en **1 set, best of 3 of best of 5**.
+4. Je vriend tikt op **Meedoen**. Jij tikt op **Start set 1**.
+5. Tijdens het spel zie je bovenaan hoe je vriend ervoor staat.
+6. Na elke set zie je de uitslag per set, de stand en het **klassement** met al je vrienden.
+
+Wie wint de set? 501 en Around the Clock: de minste darts. Bob's 27: de meeste punten. Uitgooi-training: de meeste finishes. Vak-training: de meeste raak.
+Bij elke set krijg je allebei precies dezelfde finishes.
+
+Ben je vriend offline? Dan krijgt hij de uitnodiging zodra hij de app opent.
+
 ## Koppelen met je computer
 
 1. Open op je telefoon de tab **Koppel** en tik op **Maak koppelcode** (6 cijfers, 10 minuten geldig, werkt één keer).

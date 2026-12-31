@@ -54,7 +54,7 @@ button.danger { color: var(--red); border-color: #4a1214; width: 100%; margin-to
 #pad { display: grid; gap: 6px; }
 #pad button { padding: 0; height: 48px; font-family: var(--mono); font-size: 1.1rem; border-radius: 12px; }
 .mult, .extra { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.extra { grid-template-columns: repeat(4, 1fr); }
+.extra { grid-template-columns: repeat(5, 1fr); }
 .nums { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
 .mult button.on { background: var(--red); border-color: var(--red); }
 .extra .undo { color: var(--red); }
@@ -154,7 +154,7 @@ label.row input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--
 .empty { color: var(--dim); }
 
 /* nav */
-nav { position: fixed; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(4, 1fr);
+nav { position: fixed; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, 1fr);
   background: rgba(0,0,0,.92); border-top: 1px solid var(--line); padding: 6px 10px calc(6px + env(safe-area-inset-bottom)); gap: 6px; }
 nav button { border: none; background: transparent; color: var(--dim); font-family: var(--mono); letter-spacing: .1em; }
 nav button.on { color: var(--fg); }
@@ -167,3 +167,22 @@ body.ingame nav { display: none; }
 .modal p { font-family: var(--mono); line-height: 1.6; }
 #toast { position: fixed; left: 50%; top: calc(14px + env(safe-area-inset-top)); transform: translateX(-50%);
   background: var(--red); color: #fff; padding: 8px 16px; border-radius: 99px; font-family: var(--mono); z-index: 20; }
+
+/* ---------- samen (multiplayer) ---------- */
+nav button { font-size: .78rem; letter-spacing: .04em; }
+nav button.dot::after { content: " ●"; color: var(--red); }
+.mpbar { background: #1b0b0c; border: 1px solid var(--red); border-radius: 12px; padding: 8px 12px; margin: 6px 0; font-size: .9rem; line-height: 1.45; }
+.scard.hot { border-color: var(--red); }
+.mphead { font-family: var(--mono); font-size: 1.25rem; font-weight: 700; }
+.mpscore { font-family: var(--mono); font-size: 1.4rem; margin: 4px 0; }
+.mpscore b { color: var(--red); font-size: 1.8rem; }
+.mpt { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: .9rem; }
+.mpt th { color: var(--dim); font-weight: 400; font-size: .75rem; text-align: left; padding: 3px 4px; }
+.mpt td { padding: 5px 4px; border-top: 1px solid var(--line); text-align: left; }
+.mpt tr.win td { color: #3ddc84; } .mpt tr.lose td { color: #ff6b6b; } .mpt tr.me td { font-weight: 700; }
+#mpBoard .card { max-height: 92dvh; overflow: auto; }
+#mpBoard .card button { width: 100%; }
+.fbtns { display: flex; gap: 6px; flex-shrink: 0; }
+.mppick { padding: 6px 0 10px; }
+#mpBody input { width: 100%; box-sizing: border-box; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--line); background: #111; color: var(--fg); font-size: 1.1rem; font-family: var(--mono); }
+#mpBody .btnrow input { margin-top: 8px; }

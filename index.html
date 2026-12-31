@@ -30,6 +30,7 @@
       <button id="btnCamToggle" class="ghost">CAM</button>
     </div>
   </header>
+  <div id="mpBar" class="mpbar" hidden></div>
   <div id="camMini" class="camholder mini" hidden></div>
   <div id="miniBar" class="minibar" hidden>
     <button id="btnCalMini" class="calq" title="Opnieuw kalibreren"></button>
@@ -111,8 +112,16 @@
   <div id="kpBody"></div>
 </section>
 
+<!-- SAMEN (multiplayer) -->
+<section id="samen" class="page" hidden>
+  <h1>SAMEN</h1>
+  <p class="sub">Speel tegen je vrienden, ieder op zijn eigen bord.</p>
+  <div id="mpBody"></div>
+</section>
+
 <nav id="nav">
   <button data-page="home" class="on">Spelen</button>
+  <button data-page="samen">Samen</button>
   <button data-page="stats">Stats</button>
   <button data-page="camera">Camera</button>
   <button data-page="koppel">Koppel</button>
@@ -168,11 +177,14 @@
   </div>
 </div>
 
+<div id="mpBoard" class="modal" hidden><div class="card" id="mpBoardCard"></div></div>
+
 <div id="toast" hidden></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/5.10.1/mqtt.min.js"></script>
 <script src="core.js"></script>
 <script src="relay.js"></script>
 <script src="app.js"></script>
+<script src="mp.js"></script>
 </body>
 </html>

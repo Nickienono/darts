@@ -7,7 +7,8 @@ let mult = 1;         // gekozen multiplier
 let curPage = 'home';
 
 function startGame(key, extra = {}) {
-  S = { key, opts: { ...extra, seed: (Date.now() % 2147483647) | 0 }, darts: [], saved: false };
+  const { mp, ...o } = extra;   // mp = {mid, set} bij een potje tegen een vriend
+  S = { key, opts: { seed: (Date.now() % 2147483647) | 0, ...o }, darts: [], saved: false, mp: mp || null };
   S.state = GAMES[key].create(S.opts);
   mult = GAMES[key].mult;
   $('#gtitle').textContent = GAMES[key].name;
@@ -82,6 +83,7 @@ function finish() {
   S.saved = true;
   Snd.play('done');
   Sync.changed();
+  if (S.mp && window.MP) return MP.setDone();          // tegen een vriend: set-uitslag + klassement
   $('#doneText').innerHTML = g.summary(S.state);
   $('#done').hidden = false;
 }
@@ -93,6 +95,7 @@ function renderGame() {
   $('#pad').hidden = hm; $('#padHM').hidden = !hm;
   $$('.mult button').forEach(b => b.classList.toggle('on', +b.dataset.m === mult));
   $('#btnCamToggle').classList.toggle('on', Cam.enabled);
+  if (window.MP) MP.bar();
 }
 
 // ---------- invoer ----------
@@ -138,6 +141,7 @@ function show(page) {
   if (page === 'stats') renderStats();
   if (page === 'game') renderGame();
   if (page === 'koppel') renderKoppel();
+  if (page === 'samen' && window.MP) MP.render();
   updateCam();
   Sync.changed();
   window.scrollTo(0, 0);
@@ -181,7 +185,7 @@ const Sync = {
   save() { store.set('dt_computers', this.computers); },
 
   // status gewijzigd -> meteen (gebundeld) naar alle computers sturen
-  changed() { clearTimeout(this.timer); this.timer = setTimeout(() => this.pushAll(), 30); },
+  changed() { clearTimeout(this.timer); this.timer = setTimeout(() => { this.pushAll(); if (window.MP) MP.progress(); }, 30); },
 
   // spelstatus is klein en gaat direct; de scorelijst alleen als die veranderd is
   sentRes: {},
