@@ -7,6 +7,20 @@ Gratis dart-trainer voor je telefoon, met camera die ziet waar je pijlen landen.
 
 Allebei werken overal waar je internet hebt. Je hoeft niets te installeren.
 
+## Spellen
+
+| Spel | Alleen | Samen |
+|---|---|---|
+| **501** (double out) | tegen de bot, niveau 1–10 | ja |
+| **Around the Clock** (1 t/m 20, dan Bull) | tegen de bot, niveau 1–10 | ja |
+| **Vak-training** | kies tot 4 getallen; per 30 pijlen zie je je raak-% | – |
+| **Lekker smijten** | na elke 3 pijlen je beurt-score, stoppen met **Einde** | – |
+
+**De bot** gooit na elke beurt van jou en mist ook echt (naast, bust, verkeerde dubbel). Wie het eerst uit is, wint.
+Niveau 10 = absolute pro: gooit 501 gemiddeld uit in **14 pijlen**. Niveau 5 ± 26 pijlen. Niveau 1 = amateur, ± 46 pijlen.
+
+**Vak-training** en **Lekker smijten** hebben geen einde: je stopt zelf met **■ Einde**. Daarna zie je je gemiddelden. Per ongeluk gedrukt? Tik op **Toch verder gooien**.
+
 ## Telefoon instellen
 
 1. Open https://nickienono.github.io/darts/ in Chrome.
@@ -38,13 +52,12 @@ Ieder gooit op zijn eigen bord, waar je ook bent. Camera of zelf tikken, allebei
 
 1. De eerste keer kies je je eigen **spelerscode** (3–12 letters/cijfers, bv. NICK180). Die is **uniek**: wie hem het eerst claimt, krijgt hem. Is hij al bezet, dan kies je een andere.
 2. Je vriend vult jouw spelerscode in bij **Samen → Vriend toevoegen** (jullie hebben allebei de app open). Klaar: jullie zijn vrienden.
-3. Tik bij je vriend op **Uitdagen**, kies een spel en **1 set, best of 3 of best of 5**.
+3. Tik bij je vriend op **Uitdagen**, kies **501** of **Around the Clock** en **1 set, best of 3 of best of 5**.
 4. Je vriend tikt op **Meedoen**. Jij tikt op **Start set 1**.
 5. Tijdens het spel zie je bovenaan hoe je vriend ervoor staat.
 6. Na elke set zie je de uitslag per set, de stand en het **klassement** met al je vrienden.
 
-Wie wint de set? 501 en Around the Clock: de minste darts. Bob's 27: de meeste punten. Uitgooi-training: de meeste finishes. Vak-training: de meeste raak.
-Bij elke set krijg je allebei precies dezelfde finishes.
+Wie wint de set? Wie de minste darts nodig heeft.
 
 Ben je vriend offline? Dan krijgt hij de uitnodiging zodra hij de app opent.
 
@@ -52,7 +65,7 @@ Ben je vriend offline? Dan krijgt hij de uitnodiging zodra hij de app opent.
 In **Samen → Ranking** staan alle spelers met een spelerscode (knop **Iedereen**) of alleen je vrienden (knop **Vrienden**):
 - **501 W:** gewonnen 501-potjes tegen anderen / gespeeld
 - **180:** aantal 180's in alle spellen (ook als je alleen traint)
-- **Fin:** je hoogste finish (501 en Uitgooi-training)
+- **Fin:** je hoogste finish in 501 (ook tegen de bot)
 
 De volgorde is: meeste 501-winst, dan meeste 180's, dan hoogste finish.
 Let op: je naam, spelerscode en deze 3 cijfers zijn openbaar zichtbaar. Je potjes en berichten met vrienden blijven versleuteld.

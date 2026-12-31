@@ -30,25 +30,39 @@ function showRules(key) {
   $('#rules').hidden = false;
 }
 
-// ---------- keuzemenu Vak-training ----------
-let setupSel = store.get('dt_zone', { n: 20, zone: 'o', visits: 10 });
+// ---------- keuzemenu: bot-niveau (501, Around the Clock) of getallen (Vak-training) ----------
+let setupSel = store.get('dt_setup', { key: 'x01', lvl: 5, nums: [20] });
 function renderSetup() {
-  const s = setupSel;
-  if (!zoneOpts(s.n).some(z => z[0] === s.zone)) s.zone = zoneOpts(s.n)[0][0];
-  $('#setupNums').innerHTML = [...Array(20)].map((_, i) => i + 1).concat(25)
-    .map(n => `<button data-sn="${n}" class="${n === s.n ? 'on' : ''}">${n === 25 ? 'Bull' : n}</button>`).join('');
-  $('#setupZones').innerHTML = zoneOpts(s.n)
-    .map(([k, l]) => `<button data-sz="${k}" class="${k === s.zone ? 'on' : ''}">${l}</button>`).join('');
-  $('#setupVisits').innerHTML = [5, 10, 20]
-    .map(v => `<button data-sv="${v}" class="${v === s.visits ? 'on' : ''}">${v} beurten</button>`).join('');
-  $('#setupBoard').innerHTML = boardSVG(s.n, s.zone) + `<div class="zlabel">${zoneLabel(s.n, s.zone)}</div>`;
+  const s = setupSel, g = GAMES[s.key];
+  $('#setupTitle').textContent = g.name.toUpperCase();
+  if (g.setup === 'bot') {
+    $('#setupBody').innerHTML = `<p class="rules small">Je speelt tegen de bot. Na elke beurt van jou gooit hij. Kies zijn niveau.</p>
+      <div class="zones lvls">${[...Array(10)].map((_, i) => `<button data-lvl="${i + 1}" class="${s.lvl === i + 1 ? 'on' : ''}">${i + 1}</button>`).join('')}</div>
+      <div class="zlabel">Niveau ${s.lvl}: ${s.lvl === 10 ? 'absolute pro' : s.lvl >= 8 ? 'sterke speler' : s.lvl >= 5 ? 'clubspeler' : s.lvl >= 3 ? 'kroegspeler' : 'amateur'} · gooit 501 gemiddeld uit in ± ${Math.round(BOT_DARTS[s.lvl])} pijlen (gem. ${fmt(501 / BOT_DARTS[s.lvl] * 3)})</div>
+      <p class="empty small">Tegen een vriend spelen? Dat doe je via Samen.</p>`;
+  } else {
+    s.nums = zoneNums(s.nums);
+    $('#setupBody').innerHTML = `<p class="rules small">Kies 1 tot 4 getallen. Je mikt per beurt op het volgende getal.</p>
+      <div id="setupBoard">${boardSVG(s.nums, 'all')}<div class="zlabel">${s.nums.map(numLabel).join(' · ')}</div></div>
+      <div class="snums">${ZONE_NUMS.map(n => `<button data-sn="${n}" class="${s.nums.includes(n) ? 'on' : ''}">${numLabel(n)}</button>`).join('')}</div>
+      <p class="empty small">${s.nums.length}/4 gekozen · tik nog eens om weg te halen</p>`;
+  }
 }
-function openSetup() { renderSetup(); $('#setup').hidden = false; }
+function openSetup(key) { setupSel.key = key; renderSetup(); $('#setup').hidden = false; }
+function setupOpts() { return GAMES[setupSel.key].setup === 'bot' ? { bot: setupSel.lvl } : { nums: zoneNums(setupSel.nums) }; }
 
 function rebuild() {
   const g = GAMES[S.key];
   S.state = g.create(S.opts);
   for (const d of S.darts) g.apply(S.state, d);
+  if (S.ended) S.state.done = true;   // eindeloos spel dat al op Einde stond
+}
+
+// Einde (Vak-training, Lekker smijten)
+function endGame() {
+  if (!S || S.state.done) return;
+  if (!S.darts.length) return show('home');
+  S.ended = true; S.state.done = true; renderGame(); Sync.changed(); finish();
 }
 
 function throwDart(d, fromCam) {
@@ -59,7 +73,8 @@ function throwDart(d, fromCam) {
   if (navigator.vibrate) navigator.vibrate(fromCam ? [30, 40, 30] : 15);
   if (!S.state.done) Snd.forEvent(S.state.ev);
   if (S.state.cur.length === 0) Cam.awaitClear = true;   // beurt klaar -> volgende verandering = pijlen eruit
-  if (fromCam) toast('📷 ' + d.label);
+  if (S.state.note) toast(S.state.note);              // bv. Vak-training: uitslag van een blok van 30
+  else if (fromCam) toast('📷 ' + d.label);
   renderGame();
   Sync.changed();
   if (S.state.done) finish();
@@ -67,7 +82,7 @@ function throwDart(d, fromCam) {
 
 function undo() {
   if (!S || !S.darts.length) return;
-  S.darts.pop();
+  S.darts.pop(); S.ended = false;
   rebuild();
   Cam.awaitClear = S.state.cur.length === 0 && S.darts.length > 0;
   mult = GAMES[S.key].mult;
@@ -86,6 +101,7 @@ function finish() {
   if (window.MP) MP.publishRank();                       // ranking bijwerken (180's, hoogste finish)
   if (S.mp && window.MP) return MP.setDone();          // tegen een vriend: set-uitslag + klassement
   $('#doneText').innerHTML = g.summary(S.state);
+  $('#btnDoneUndo').textContent = g.endless ? '↶ Toch verder gooien' : '↶ Laatste pijl terug';
   $('#done').hidden = false;
 }
 
@@ -94,6 +110,7 @@ function renderGame() {
   $('#gview').innerHTML = GAMES[S.key].view(S.state);
   const hm = GAMES[S.key].pad === 'hm';
   $('#pad').hidden = hm; $('#padHM').hidden = !hm;
+  $('#btnEnd').hidden = !GAMES[S.key].endless || S.state.done;
   $$('.mult button').forEach(b => b.classList.toggle('on', +b.dataset.m === mult));
   $('#btnCamToggle').classList.toggle('on', Cam.enabled);
   if (window.MP) MP.bar();
@@ -1223,25 +1240,30 @@ function wire() {
   $('#nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) show(b.dataset.page); });
   $('#gameList').addEventListener('click', e => {
     const b = e.target.closest('[data-game]'); if (!b) return;
-    if (b.dataset.game === 'zone') openSetup(); else startGame(b.dataset.game);
+    const k = b.dataset.game;
+    if (GAMES[k].setup) openSetup(k); else startGame(k);
   });
   $('#setup').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.sn) setupSel.n = +b.dataset.sn;
-    if (b.dataset.sz) setupSel.zone = b.dataset.sz;
-    if (b.dataset.sv) setupSel.visits = +b.dataset.sv;
+    if (b.dataset.lvl) setupSel.lvl = +b.dataset.lvl;
+    if (b.dataset.sn) {
+      const n = +b.dataset.sn, a = zoneNums(setupSel.nums);
+      setupSel.nums = a.includes(n) ? (a.length > 1 ? a.filter(x => x !== n) : a) : a.length < 4 ? [...a, n] : (toast('Maximaal 4 getallen'), a);
+    }
     renderSetup();
   });
-  $('#btnSetupGo').onclick = () => { store.set('dt_zone', setupSel); $('#setup').hidden = true; startGame('zone', { ...setupSel }); };
+  $('#btnSetupGo').onclick = () => { store.set('dt_setup', setupSel); $('#setup').hidden = true; startGame(setupSel.key, setupOpts()); };
+  $('#btnEnd').onclick = endGame;
   $('#btnSetupCancel').onclick = () => $('#setup').hidden = true;
   $('#btnRules').onclick = () => S && showRules(S.key);
   $('#btnRulesOk').onclick = () => $('#rules').hidden = true;
   $('#btnBack').onclick = () => show('home');
-  $('#btnAgain').onclick = () => startGame(S.key, S.opts);
+  $('#btnAgain').onclick = () => { const { seed, ...o } = S.opts; startGame(S.key, o); };   // nieuwe seed = andere bot-pijlen
   $('#btnMenu').onclick = () => show('home');
   $('#btnDoneUndo').onclick = () => {
     if (S.saved) { const r = store.get('dt_results', []); r.pop(); store.set('dt_results', r); S.saved = false; }
-    $('#done').hidden = true; undo();
+    $('#done').hidden = true;
+    if (S.ended) { S.ended = false; rebuild(); renderGame(); Sync.changed(); } else undo();   // Einde terugdraaien = verder gooien
   };
   $('#btnCamToggle').onclick = () => {
     Cam.enabled = !Cam.enabled; store.set('dt_camon', Cam.enabled); $('#camOn').checked = Cam.enabled;

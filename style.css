@@ -190,3 +190,11 @@ nav button.dot::after { content: " ●"; color: var(--red); }
 #mpClaim input, .scard input#spCode, .scard input#spName { width: 100%; box-sizing: border-box; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--line); background: #111; color: var(--fg); font-size: 1.1rem; font-family: var(--mono); text-transform: uppercase; }
 #mpClaim input.cname, #spName { text-transform: none; }
 #mpCode { text-transform: uppercase; }
+.botrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; font-size: .9rem; }
+.botrow b { font-family: var(--mono); font-size: 1.6rem; }
+.botrow .empty { font-size: .8rem; text-align: right; }
+.blocks { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; font-size: .85rem; }
+.lvls { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.big.flash { color: #2fd36b; animation: pop .35s ease-out; }
+@keyframes pop { from { transform: scale(1.25); } to { transform: scale(1); } }
+.endbtn { width: 100%; margin: 6px 0; background: #333; }

@@ -43,6 +43,7 @@
     <button id="btnCamOnMini" class="small">Camera aan</button>
   </div>
   <div id="gview"></div>
+  <button id="btnEnd" class="endbtn" hidden>■ Einde</button>
   <div id="pad">
     <div class="mult">
       <button data-m="1">Single</button>
@@ -139,15 +140,8 @@
 
 <div id="setup" class="modal" hidden>
   <div class="card setup">
-    <h2>VAK-TRAINING</h2>
-    <p class="rules small">Kies op welk deel van het bord je wilt oefenen. Het rode stuk is je doel.</p>
-    <div id="setupBoard"></div>
-    <div class="label">Vak</div>
-    <div class="snums" id="setupNums"></div>
-    <div class="label">Deel van het vak</div>
-    <div class="zones" id="setupZones"></div>
-    <div class="label">Aantal beurten (3 pijlen per beurt)</div>
-    <div class="zones" id="setupVisits"></div>
+    <h2 id="setupTitle"></h2>
+    <div id="setupBody"></div>
     <button id="btnSetupGo">Start</button>
     <button id="btnSetupCancel" class="ghost">Annuleren</button>
   </div>

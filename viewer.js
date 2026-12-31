@@ -87,10 +87,10 @@ function render(state) {
 
   const idx = visitIndices(gs, darts.length);
   const items = idx.map((i, k) => {
-    const d = darts[i], ok = s.key === 'zone' ? GAMES.zone.hit(gs, d) : undefined;
+    const vis = gs.cur.length ? gs.cur : gs.last, d = darts[i], ok = s.key === 'zone' && vis[k] ? vis[k].ok : undefined;
     return { i, k, d, ok, pt: dartPoint(d, s.opts) };
   });
-  const zone = s.key === 'zone' ? [s.opts.n, s.opts.zone] : [null, null];
+  const zone = s.key === 'zone' ? [gs.nums, 'all'] : [null, null];
   $('#vboard').innerHTML = boardSVG(zone[0], zone[1], items.map(x => ({ pt: x.pt, ok: x.ok })));
   $('#vdarts').innerHTML = items.length ? items.map(x => `
     <div class="vdart${x.ok === true ? ' ok' : x.ok === false ? ' no' : ''}">

@@ -12,9 +12,6 @@
 const MP_METRIC = {
   x01: { k: 'darts', hi: false, u: 'darts' },
   atc: { k: 'darts', hi: false, u: 'darts' },
-  bobs: { k: 'score', hi: true, u: 'punten' },
-  co: { k: 'ok', hi: true, u: 'uit' },
-  zone: { k: 'hits', hi: true, u: 'raak' },
 };
 const TF = {
   hi: code => RELAY_PREFIX + 'fr/' + code,                 // vriendverzoeken voor deze code
@@ -213,14 +210,20 @@ const MP = {
     try {
       const h = JSON.parse(text);
       if (typeof h.pub !== 'string' || !/^[0-9a-f]{8,64}$/.test(h.nonce || '') || !/^[0-9a-f]{8,32}$/.test(h.id || '') || h.id === this.me.id) return;
-      if (this.helloSeen.has(h.nonce)) return; this.helloSeen.add(h.nonce);
+      this.helloRe = this.helloRe || {};
+      if (this.helloSeen.has(h.nonce)) {   // zelfde verzoek nog eens = ons antwoord kwam niet aan: opnieuw sturen
+        const re = this.helloRe[h.nonce]; if (re) Relay.pub(TF.re(this.me.code, h.nonce), re, true); return;
+      }
+      this.helloSeen.add(h.nonce);
       const { kp, pub } = await ecdhPair(), shared = await ecdhShared(kp, h.pub);
       let f = this.friend(h.id);
       if (f) Relay.unsub(TF.ch(f.ch));                      // opnieuw gekoppeld: altijd een nieuwe sleutel
       else { f = { id: h.id, rec: newRec() }; this.friends.push(f); }
       Object.assign(f, { name: cleanName(h.name), code: CODE_RE.test(normCode(h.code)) ? normCode(h.code) : '', ch: rid(16), key: newAesRaw(), seen: Date.now() });
       this.keys[f.ch] = await aesKey(f.key); Relay.sub(TF.ch(f.ch));
-      Relay.pub(TF.re(this.me.code, h.nonce), JSON.stringify({ pub, box: await seal(shared, { ch: f.ch, key: f.key, id: this.me.id, name: this.me.name, code: this.me.code }) }));
+      // bewaard (retain) bericht: komt ook aan als de ander net iets te laat luistert
+      const re = JSON.stringify({ pub, box: await seal(shared, { ch: f.ch, key: f.key, id: this.me.id, name: this.me.name, code: this.me.code }) });
+      this.helloRe[h.nonce] = re; Relay.pub(TF.re(this.me.code, h.nonce), re, true);
       this.save(); Snd.play('whistle'); toast(`${f.name} is nu je vriend ✓`); this.refresh(true);
     } catch (e) {}
   },
@@ -231,19 +234,21 @@ const MP = {
     if (!CODE_RE.test(code)) return toast('Een spelerscode heeft 3 tot 12 letters of cijfers');
     if (code === this.me.code) return toast('Dat is je eigen code 🙂');
     if (!Relay.ok) return toast('Geen internet — probeer zo opnieuw');
-    if (this.adding) { clearTimeout(this.adding.t); Relay.unsub(this.adding.reply); }
+    if (this.adding) { clearTimeout(this.adding.t); clearInterval(this.adding.rt); Relay.unsub(this.adding.reply); }
     this.adding = { code, reply: null, t: 0 }; this.refresh(true);
     const owner = this.parseClaim(await this.read(TF.id(code), 1500));
     if (!owner) { this.adding = null; this.refresh(true); return toast(`Spelerscode ${code} bestaat niet`); }
     if (this.friend(owner.id) && this.friend(owner.id).ch) toast('Al je vriend — sleutel wordt vernieuwd');
     const { kp, pub } = await ecdhPair(), nonce = rid(8), reply = TF.re(code, nonce);
+    const hello = JSON.stringify({ pub, nonce, id: this.me.id, name: this.me.name, code: this.me.code });
     this.adding = { kp, reply, code, t: setTimeout(() => {
       if (!this.adding || this.adding.reply !== reply) return;
-      Relay.unsub(reply); this.adding = null;
+      clearInterval(this.adding.rt); Relay.unsub(reply); this.adding = null;
       toast('Geen antwoord. Heeft je vriend de app open en de code goed?'); this.refresh(true);
     }, 20000) };
     Relay.sub(reply);
-    setTimeout(() => Relay.pub(TF.hi(code), JSON.stringify({ pub, nonce, id: this.me.id, name: this.me.name, code: this.me.code })), 300);
+    setTimeout(() => Relay.pub(TF.hi(code), hello), 300);
+    this.adding.rt = setInterval(() => Relay.pub(TF.hi(code), hello), 4000);   // geen antwoord? verzoek nog eens
     this.refresh(true);
   },
 
@@ -252,7 +257,7 @@ const MP = {
     try {
       const r = JSON.parse(text), box = await unseal(await ecdhShared(a.kp, r.pub), r.box);
       if (!/^[0-9a-f]{32}$/.test(box.ch) || !/^[0-9a-f]{8,32}$/.test(box.id)) return;
-      clearTimeout(a.t); Relay.unsub(a.reply); this.adding = null;
+      clearTimeout(a.t); clearInterval(a.rt); Relay.unsub(a.reply); Relay.pub(a.reply, '', true); this.adding = null;   // bewaard antwoord opruimen
       let f = this.friend(box.id);
       if (f) Relay.unsub(TF.ch(f.ch)); else { f = { id: box.id, rec: newRec() }; this.friends.push(f); }
       Object.assign(f, { name: cleanName(box.name), code: CODE_RE.test(normCode(box.code)) ? normCode(box.code) : a.code, ch: box.ch, key: box.key, seen: Date.now() });
@@ -274,7 +279,7 @@ const MP = {
   invite(fid, game, sets) {
     const f = this.friend(fid); if (!f || !MP_METRIC[game]) return;
     if (this.active()) return toast('Je zit al in een potje');
-    const opts = game === 'zone' ? { n: setupSel.n, zone: setupSel.zone, visits: setupSel.visits } : {};
+    const opts = {};
     this.match = { mid: rid(6), fid, host: this.me.id, game, opts, sets,
       seeds: [...Array(sets)].map(() => crypto.getRandomValues(new Uint32Array(1))[0] & 0x7fffffff),
       status: 'invite', mine: [], theirs: [], prog: '', tprog: '', t: Date.now() };
@@ -284,11 +289,7 @@ const MP = {
   },
 
   cleanOpts(game, o) {
-    if (game !== 'zone') return {};
-    o = o || {};
-    const n = [...Array(20)].map((_, i) => i + 1).concat(25).includes(+o.n) ? +o.n : 20;
-    const zone = zoneOpts(n).some(z => z[0] === o.zone) ? o.zone : zoneOpts(n)[0][0];
-    return { n, zone, visits: [5, 10, 20].includes(+o.visits) ? +o.visits : 10 };
+    return {};   // 501 en Around the Clock: geen opties (en geen bot)
   },
 
   applyMatch(f, r) {
@@ -394,10 +395,7 @@ const MP = {
   line() {
     const s = S.state, k = S.key;
     const t = k === 'x01' ? `${s.rem} over · ${s.darts} darts`
-      : k === 'atc' ? `op ${s.target === 25 ? 'Bull' : s.target} · ${s.darts} darts`
-      : k === 'bobs' ? `${s.score} punten · ronde ${Math.min(s.round + 1, 21)}/21`
-      : k === 'co' ? `${s.ok} uit · poging ${Math.min(s.i + 1, 10)}/10`
-      : `${s.hits}/${s.darts} raak · beurt ${Math.min(s.round + 1, s.visits)}/${s.visits}`;
+      : `op ${s.target === 25 ? 'Bull' : s.target} · ${s.darts} darts`;
     return `Set ${S.mp.set + 1}: ${t}`;
   },
 
@@ -471,7 +469,7 @@ const MP = {
     let mh = '';
     if (m) {
       const f = this.friend(m.fid), nm = esc(f ? f.name : 'Vriend'), g = GAMES[m.game].name;
-      const what = `<b>${g}</b>${m.game === 'zone' ? ' · ' + esc(zoneLabel(m.opts.n, m.opts.zone)) : ''} · best of ${m.sets}`;
+      const what = `<b>${g}</b> · best of ${m.sets}`;
       if (m.status === 'invited') mh = `<div class="scard hot"><h2>⚔ Uitdaging</h2><p>${nm} daagt je uit: ${what}</p>
         <div class="btnrow"><button data-act="accept">Meedoen</button><button data-act="decline" class="ghost">Nee</button></div></div>`;
       else if (m.status === 'invite') mh = `<div class="scard"><h2>Uitnodiging verstuurd</h2><p>Wachten tot ${nm} meedoet… (${what})</p>
@@ -493,7 +491,6 @@ const MP = {
     const fl = this.friends.map(f => {
       const r = f.rec || newRec(), on = this.online(f), pk = this.pick && this.pick.fid === f.id ? this.pick : null;
       const chooser = pk ? `<div class="mppick"><div class="label">Spel</div><div class="zones">${Object.keys(MP_METRIC).map(k => `<button data-act="pg" data-g="${k}" class="${pk.game === k ? 'on' : ''}">${GAMES[k].name}</button>`).join('')}</div>
-          ${pk.game === 'zone' ? `<p class="empty small">Vak: ${esc(zoneLabel(setupSel.n, setupSel.zone))} · ${setupSel.visits} beurten (kies anders eerst via Spelen → Vak-training)</p>` : ''}
           <div class="label">Sets</div><div class="zones">${[1, 3, 5].map(n => `<button data-act="ps" data-s="${n}" class="${pk.sets === n ? 'on' : ''}">${n === 1 ? '1 set' : 'Best of ' + n}</button>`).join('')}</div>
           <div class="btnrow"><button data-act="send" data-f="${f.id}">Uitdagen</button><button data-act="pc" class="ghost">Annuleren</button></div></div>` : '';
       return `<div class="kprow"><span><b>${esc(f.name)}</b> <span class="${on ? 'ok' : 'empty'}">${on ? '● online' : '○ offline'}</span><br>
