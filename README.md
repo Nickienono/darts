@@ -42,9 +42,15 @@ Is je telefoon een beetje verschoven, dan stelt hij zichzelf bij. Lukt dat niet,
 
 ### Geluidjes (uit te zetten met ♪)
 - **Start:** drie piepjes
-- **Pijl gezien:** tikje · **Raak:** ping
+- **Pijl in het bord:** tok · **Triple:** belletjes · **Dubbel:** ding-dong · **Bull:** boing · **Mis:** wah-wah · **Raak (ATC/vak):** ping
 - **3x raak, of een beurt van 100+:** positief fluitje · **180:** fanfare
 - **Bust:** zoemer · **Spel klaar:** fanfare · **Kalibratie gelukt:** fluitje
+
+### Stem (uit te zetten met 🗣)
+Na elke beurt zegt een Engelse stem het totaal van je 3 pijlen, zoals een caller: "one hundred and forty", "One hundred and eighty!", "No score", "Game shot!".
+
+### Handsfree
+Gooi je 3 pijlen en trek ze eruit: de camera ziet dat het bord leeg is en gaat door naar de volgende beurt. Viel er een pijl uit het bord of ging hij ernaast, dan telt de app die vanzelf als mis.
 
 ## Samen spelen (tegen vrienden)
 

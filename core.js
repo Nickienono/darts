@@ -528,10 +528,58 @@ const Snd = {
         [523, 659, 784, 1047].forEach((f, i) => T(f, i === 3 ? .45 : .14, { type: 'square', vol: .08, at: i * .13 }));
         if (name === 'max') T(1400, .3, { f2: 2600, vol: .18, at: .65 }); break;
       case 'warn': T(520, .14, { type: 'square', vol: .08 }); T(390, .2, { type: 'square', vol: .08, at: .18 }); break;
+      case 'thud': T(160, .12, { f2: 70, vol: .3 }); T(900, .03, { type: 'triangle', vol: .08 }); break;          // pijl in het bord
+      case 'trip': T(160, .1, { f2: 70, vol: .25 }); [1568, 2093, 2637].forEach((f, i) => T(f, .12, { vol: .12, at: .05 + i * .06 })); break;   // triple: belletjes
+      case 'dbl': T(160, .1, { f2: 70, vol: .25 }); T(1175, .1, { vol: .16, at: .05 }); T(1568, .16, { vol: .16, at: .14 }); break;           // dubbel: ding-dong
+      case 'bull': T(160, .1, { f2: 70, vol: .25 }); T(300, .35, { f2: 900, type: 'triangle', vol: .2, at: .05 }); break;                   // bull: boing
+      case 'nul': T(220, .25, { f2: 110, type: 'triangle', vol: .16 }); T(196, .3, { f2: 98, type: 'triangle', vol: .12, at: .2 }); break;     // mis: wah-wah
     }
   },
-  // gebeurtenis uit een spel -> geluid
-  forEvent(ev) { this.play({ hit: 'hit', good: 'whistle', max: 'max', bust: 'bust', miss: 'miss' }[ev] || 'dart'); },
+  // gebeurtenis uit een spel -> geluid (anders: geluid passend bij het vak)
+  forEvent(ev, d) {
+    const e = { good: 'whistle', max: 'max', bust: 'bust', miss: 'nul' }[ev];
+    if (e) return this.play(e);
+    if (d && !d.score) return this.play('nul');
+    if (d && (d.label === 'Bull' || d.label === '25')) return this.play('bull');
+    if (d && d.m === 3) return this.play('trip');
+    if (d && d.m === 2) return this.play('dbl');
+    this.play(ev === 'hit' ? 'hit' : 'thud');
+  },
   toggle() { this.on = !this.on; store.set('dt_sound', this.on); if (this.on) this.play('hit'); return this.on; },
 };
-addEventListener('pointerdown', () => Snd.unlock(), { once: true });
+addEventListener('pointerdown', () => { Snd.unlock(); Voice.unlock(); }, { once: true });
+
+/* ---------- stem: na elke beurt het totaal, Engelse uitspraak (zoals een caller) ---------- */
+const NUM_EN = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
+const TENS_EN = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+function numEn(n) {
+  if (n < 20) return NUM_EN[n];
+  if (n < 100) return TENS_EN[(n / 10) | 0] + (n % 10 ? '-' + NUM_EN[n % 10] : '');
+  return NUM_EN[(n / 100) | 0] + ' hundred' + (n % 100 ? ' and ' + numEn(n % 100) : '');
+}
+const Voice = {
+  on: store.get('dt_voice', true), said: [],
+  ok() { return 'speechSynthesis' in window; },
+  voice() {
+    const vs = this.ok() ? speechSynthesis.getVoices() : [];
+    return vs.find(v => /^en[-_]GB/i.test(v.lang)) || vs.find(v => /^en/i.test(v.lang)) || null;
+  },
+  unlock() { if (this.ok() && !this.unlocked) { this.unlocked = true; const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } },
+  say(t) {
+    this.said.push(t); if (this.said.length > 20) this.said.shift();
+    if (!this.on || !this.ok()) return;
+    const u = new SpeechSynthesisUtterance(t), v = this.voice();
+    u.lang = v ? v.lang : 'en-GB'; if (v) u.voice = v; u.rate = 1.05; u.pitch = 1;
+    speechSynthesis.cancel(); speechSynthesis.speak(u);
+  },
+  // tekst voor een afgeronde beurt
+  text(s) {
+    if (s.done && s.won) return 'Game shot!';
+    if (s.done && s.bot && !s.won) return null;
+    if (s.msg === 'BUST') return 'No score';
+    const v = (s.last || []).reduce((a, d) => a + (d.score || 0), 0);
+    return v === 180 ? 'One hundred and eighty!' : v === 0 ? 'No score' : numEn(v);
+  },
+  visit(s) { const t = this.text(s); if (t) this.say(t); },
+  toggle() { this.on = !this.on; store.set('dt_voice', this.on); if (this.on) this.say('Game on'); else if (this.ok()) speechSynthesis.cancel(); return this.on; },
+};

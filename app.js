@@ -71,8 +71,11 @@ function throwDart(d, fromCam) {
   GAMES[S.key].apply(S.state, d);
   mult = GAMES[S.key].mult;
   if (navigator.vibrate) navigator.vibrate(fromCam ? [30, 40, 30] : 15);
-  if (!S.state.done) Snd.forEvent(S.state.ev);
-  if (S.state.cur.length === 0) Cam.awaitClear = true;   // beurt klaar -> volgende verandering = pijlen eruit
+  if (!S.state.done) Snd.forEvent(S.state.ev, S.key === 'x01' || S.key === 'smijt' ? d : null);   // bij raak-spellen telt alleen raak/mis
+  if (S.state.cur.length === 0) {
+    Cam.awaitClear = true;   // beurt klaar -> volgende verandering = pijlen eruit
+    Voice.visit(S.state);    // stem: totaal van de 3 pijlen (Engels)
+  }
   if (S.state.note) toast(S.state.note);              // bv. Vak-training: uitslag van een blok van 30
   else if (fromCam) toast('📷 ' + d.label);
   renderGame();
@@ -329,9 +332,11 @@ function unsave() {
 function fixDart(i, d, who) {
   if (!S || i < 0 || i >= S.darts.length) return;
   if (S.saved) unsave();
+  const c0 = S.state.cur.length;
   S.darts[i] = d;
   rebuild();
-  Cam.awaitClear = S.state.cur.length === 0 && S.darts.length > 0;
+  // alleen als de beurt erdoor anders afloopt (bv. bust/uit); anders weet de camera zelf al of het bord leeg is
+  if (S.state.cur.length !== c0) Cam.awaitClear = S.state.cur.length === 0 && Cam.count > 0;
   mult = GAMES[S.key].mult;
   renderGame();
   Sync.changed();
@@ -947,7 +952,7 @@ const Cam = {
   process() {
     if (!this.mask || this.calMode || this.drag >= 0 || Wiz.isOpen) return;
     const g = this.grab(), m = this.mask, th = this.sens;
-    if (!this.ref) { this.setRef(g); this.prev = g; this.still = 0; this.moving = false; return; }
+    if (!this.ref) { this.setRef(g); this.empty = this.count ? null : g; this.prev = g; this.still = 0; this.moving = false; return; }   // empty = beeld van het lege bord
     let motion = 0;
     for (let i = 0; i < g.length; i++) if (m[i] && Math.abs(g[i] - this.prev[i]) > th) motion++;
     this.prev = g;
@@ -962,7 +967,7 @@ const Cam = {
       let c = 0; for (let i = 0; i < g.length; i++) if (m[i] && Math.abs(g[i] - this.ref[i]) > th) c++;
       // kleine verandering die NIET als beweging telde = misschien een dunne pijl: eerst kijken, nooit zomaar wegpoetsen
       if (c >= 8 && !this.awaitClear && this.analyze(g, true)) return;
-      if (c < this.maskCount * 0.01) this.setRef(g);
+      if (c < this.maskCount * 0.01) { this.setRef(g); if (!this.count) this.empty = g; }
     }
     if (!this.moving && this.still > 0 && this.still % 70 === 0) this.checkCal();
   },
@@ -975,10 +980,24 @@ const Cam = {
     if (total < (quiet ? 8 : 10)) { if (!quiet) this.status('Klaar — gooi maar!'); return false; }   // ruis
     if (quiet && total > this.maskCount * 0.05) return false;           // licht veranderd, geen pijl
     const oldFull = this.refFull;
+    // lijkt het beeld weer op het lege bord? Dan zijn de pijlen eruit gehaald (ook als de beurt nog niet vol was)
+    let empty = false;
+    if (!quiet && this.count > 0 && this.empty && !this.awaitClear) {
+      let e = 0; for (let i = 0; i < n; i++) if (m[i] && Math.abs(g[i] - this.empty[i]) > th) e++;
+      empty = e < Math.max(10, total * .25);
+    }
     if (!quiet) this.setRef(g);
-    if (!quiet && (this.awaitClear || total > this.maskCount * 0.12)) {
-      this.awaitClear = false; this.count = 0;
-      this.status('Bord leeg — gooi maar!'); return;
+    if (!quiet && (this.awaitClear || empty || total > this.maskCount * 0.12)) {
+      this.awaitClear = false; this.count = 0; this.empty = g;
+      this.status('Bord leeg — gooi maar!');
+      // handsfree: pijlen eruit gehaald terwijl de beurt nog niet vol was = de rest was mis (naast het bord / eruit gevallen)
+      if (curPage === 'game' && S && !S.state.done && S.state.cur.length > 0) {
+        const k = 3 - S.state.cur.length;
+        for (let i = 0; i < k && S && !S.state.done && S.state.cur.length > 0; i++) throwDart(mkDart(0), true);
+        toast(`${k} pijl${k > 1 ? 'en' : ''} niet gezien → mis geteld (tik ↶ om te wijzigen)`);
+        this.awaitClear = false;
+      }
+      return;
     }
     // losse ruispixels weg
     const f = new Uint8Array(n);
@@ -1285,6 +1304,9 @@ function wire() {
   const sb = $('#btnSound');
   sb.classList.toggle('off', !Snd.on);
   sb.onclick = () => sb.classList.toggle('off', !Snd.toggle());
+  const vb = $('#btnVoice');
+  vb.classList.toggle('off', !Voice.on); vb.hidden = !Voice.ok();
+  vb.onclick = () => { vb.classList.toggle('off', !Voice.toggle()); toast(Voice.on ? 'Stem aan (Engels)' : 'Stem uit'); };
   $('#btnClear').onclick = $('#btnClearMini').onclick = () => { Cam.resetBoard(); Cam.log = []; $('#camLog').textContent = ''; };
   $('#camOn').checked = Cam.enabled;
   $('#camOn').onchange = e => { Cam.enabled = e.target.checked; store.set('dt_camon', Cam.enabled); };
