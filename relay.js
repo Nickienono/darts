@@ -55,26 +55,39 @@ const Relay = {
     this.connect();
   },
 
+  fails: 0, wd: null,
+
   connect() {
     const url = RELAY_BROKERS[this.idx % RELAY_BROKERS.length];
     const c = this.client = mqtt.connect(url, {
       clientId: 'nwd_' + rid(8), clean: true, reconnectPeriod: 4000, connectTimeout: 8000, keepalive: 30,
     });
-    // lukt de eerste dienst niet binnen 12 s? probeer de volgende
-    const t = setTimeout(() => {
-      if (!this.ok && this.client === c) { c.end(true); this.client = null; this.idx++; this.connect(); }
-    }, 12000);
+    this.watch(c, 12000);
     c.on('connect', () => {
-      clearTimeout(t); this.ok = true; this.url = url;
+      clearTimeout(this.wd); this.wd = null; this.fails = 0; this.ok = true; this.url = url;
       if (this.subs.size) c.subscribe([...this.subs], { qos: 1 });
       this.status();
     });
-    c.on('close', () => { if (this.ok) { this.ok = false; this.status(); } });
+    c.on('close', () => { if (this.ok) { this.ok = false; this.status(); } this.watch(c, 10000); });
     c.on('message', (topic, payload) => {
       const s = payload.toString();
       for (const h of this.handlers) { try { h(topic, s); } catch (e) { console.error(e); } }
     });
   },
+
+  // waakhond: komt de verbinding niet (terug)? Nieuwe verbinding maken (mqtt kan blijven hangen);
+  // pas na 2 mislukte pogingen naar de andere dienst (dan ligt die dienst er echt uit, ook voor de pc)
+  watch(c, ms) {
+    if (this.wd || this.client !== c) return;
+    this.wd = setTimeout(() => {
+      this.wd = null;
+      if (this.ok || this.client !== c) return;
+      try { c.end(true); } catch (e) {}
+      this.client = null; if (!this.url || ++this.fails >= 2) { this.fails = 0; this.idx++; }   // nog nooit verbonden: meteen de volgende
+      this.connect();
+    }, ms);
+  },
+  retry() { if (this.client && !this.ok) { clearTimeout(this.wd); this.wd = null; this.watch(this.client, 500); } },
 
   sub(topic) { this.subs.add(topic); if (this.ok) this.client.subscribe(topic, { qos: 1 }); },
   unsub(topic) { this.subs.delete(topic); if (this.ok) this.client.unsubscribe(topic); },
@@ -83,6 +96,10 @@ const Relay = {
   onStatus(cb) { this.statusCbs.push(cb); },
   status() { for (const cb of this.statusCbs) cb(this.ok); },
 };
+
+// internet terug of app weer open: meteen opnieuw verbinden
+addEventListener('online', () => Relay.retry());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) Relay.retry(); });
 
 const T = {
   pair: code => RELAY_PREFIX + 'pair/' + code,
