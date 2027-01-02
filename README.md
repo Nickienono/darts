@@ -26,6 +26,7 @@ Niveau 10 = absolute pro: gooit 501 gemiddeld uit in **14 pijlen**. Niveau 5 ± 
 1. Open https://nickienono.github.io/darts/ in Chrome.
 2. Tik op **⋮ → Toevoegen aan startscherm**.
 3. Zet je telefoon in de standaard, zet **CAM** aan in een spel en geef toestemming voor de camera.
+   **Tip:** zet de telefoon **schuin onder of opzij** van het bord, niet recht ervoor. Dan ziet de camera de pijlen het best (en hangt hij niet in je worplijn).
 4. De app **zoekt het dartbord zelf** aan de rood/groene ringen. Staat de 20 verkeerd? Tik op "De 20 zit ergens anders" en tik op de 20.
    Niet gevonden? Tik 4 punten op de buitenrand van de dubbel (20, 6, 3, 11). Grofweg is genoeg.
 5. Lukt het, dan wordt het raster **groen**, hoor je een **fluitje** en start het spel vanzelf.
